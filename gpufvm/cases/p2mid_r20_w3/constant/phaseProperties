@@ -1,0 +1,9 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      phaseProperties;
+}
+phases (water air);
+sigma   0;   // [估] 糊-气界面张力 0.05 N/m

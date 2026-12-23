@@ -1,0 +1,150 @@
+{
+  "U3_k020": {
+    "source": "G:\\work\\pp_unsteady\\cases\\U3_k020",
+    "dest": "D:\\_c_offload\\default-workspace\\fvmcfd\\cases\\U3_k020",
+    "file_count": 18,
+    "total_mb": 6.129,
+    "top_level": [
+      "0",
+      "case.spec.json",
+      "constant",
+      "mesh.meta.json",
+      "system"
+    ],
+    "unexpected_dirs": [],
+    "zero_entries": {
+      "U": 697850,
+      "p": 234227,
+      "k": 263144,
+      "omega": 187546,
+      "nut": 262994
+    },
+    "polyMesh_sizes": {
+      "points": 1845609,
+      "faces": 2041498,
+      "owner": 484564,
+      "neighbour": 398710,
+      "boundary": 646
+    },
+    "hash_mismatches": [],
+    "u_header_first_6_lines": [
+      "/*--------------------------------*- C++ -*----------------------------------*\\",
+      "  =========                 |",
+      "  \\\\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox",
+      "   \\\\    /   O peration     | Website:  https://openfoam.org",
+      "    \\\\  /    A nd           |",
+      "     \\\\/     M anipulation  |"
+    ],
+    "legacy_time_dirs_present": [],
+    "postProcessing_present": false,
+    "logs_present": [],
+    "system_files": [
+      "controlDict",
+      "fvSchemes",
+      "fvSolution"
+    ],
+    "constant_files": [
+      "dynamicMeshDict",
+      "momentumTransport",
+      "physicalProperties"
+    ]
+  },
+  "bench_mesh2d": {
+    "source": "G:\\work\\pp_unsteady\\cases\\mesh2d",
+    "dest": "D:\\_c_offload\\default-workspace\\fvmcfd\\cases\\bench_mesh2d",
+    "file_count": 16,
+    "total_mb": 4.56,
+    "top_level": [
+      "0",
+      "case.spec.json",
+      "constant",
+      "mesh.meta.json",
+      "system"
+    ],
+    "unexpected_dirs": [],
+    "zero_entries": {
+      "U": 1032,
+      "p": 983,
+      "k": 1041,
+      "omega": 1034,
+      "nut": 942
+    },
+    "polyMesh_sizes": {
+      "points": 1845609,
+      "faces": 2041498,
+      "owner": 484564,
+      "neighbour": 398710,
+      "boundary": 646
+    },
+    "hash_mismatches": [],
+    "u_header_first_6_lines": [
+      "/*--------------------------------*- C++ -*----------------------------------*\\",
+      "  =========                 |",
+      "  \\\\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox",
+      "   \\\\    /   O peration     | Website:  https://openfoam.com",
+      "    \\\\  /    A nd           | Version:  v1912",
+      "     \\\\/     M anipulation  |"
+    ],
+    "legacy_time_dirs_present": [],
+    "postProcessing_present": false,
+    "logs_present": [],
+    "system_files": [
+      "fvSchemes",
+      "fvSolution"
+    ],
+    "constant_files": [
+      "transportProperties",
+      "turbulenceProperties"
+    ]
+  },
+  "bench_sine_S3_k015_a6": {
+    "source": "G:\\work\\pp_unsteady\\cases\\S3_k015_a6",
+    "dest": "D:\\_c_offload\\default-workspace\\fvmcfd\\cases\\bench_sine_S3_k015_a6",
+    "file_count": 18,
+    "total_mb": 5.433,
+    "top_level": [
+      "0",
+      "case.spec.json",
+      "constant",
+      "mesh.meta.json",
+      "system"
+    ],
+    "unexpected_dirs": [],
+    "zero_entries": {
+      "U": 1099,
+      "p": 933,
+      "k": 991,
+      "omega": 984,
+      "nut": 897
+    },
+    "polyMesh_sizes": {
+      "points": 1845609,
+      "faces": 2041498,
+      "owner": 484564,
+      "neighbour": 398710,
+      "boundary": 646
+    },
+    "hash_mismatches": [],
+    "u_header_first_6_lines": [
+      "/*--------------------------------*- C++ -*----------------------------------*\\",
+      "  =========                 |",
+      "  \\\\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox",
+      "   \\\\    /   O peration     | Website:  https://openfoam.org",
+      "    \\\\  /    A nd           |",
+      "     \\\\/     M anipulation  |"
+    ],
+    "legacy_time_dirs_present": [],
+    "postProcessing_present": false,
+    "logs_present": [],
+    "system_files": [
+      "controlDict",
+      "fvSchemes",
+      "fvSolution"
+    ],
+    "constant_files": [
+      "dynamicMeshDict",
+      "momentumTransport",
+      "physicalProperties"
+    ]
+  }
+}

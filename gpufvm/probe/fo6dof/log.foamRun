@@ -1,0 +1,235 @@
+/*---------------------------------------------------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+/*   Windows 32 and 64 bit porting by blueCAPE: http://www.bluecape.com.pt   *\
+|  Based on Windows porting (2.0.x v4) by Symscape: http://www.symscape.com   |
+\*---------------------------------------------------------------------------*/
+Build  : 12-8e8552546d20
+Exec   : foamRun
+Date   : Dec 22 2026
+Time   : 15:43:58
+Host   : "WIN-20260923RFE"
+PID    : 26152
+I/O    : uncollated
+Case   : D:/_c_offload/default-workspace/fleet3/work/lagrangian/gpufvm/probe/fo6dof
+nProcs : 1
+SigFpe : Enabling floating point exception trapping (FOAM_SIGFPE).
+fileModificationChecking : Monitoring run-time modified files using timeStampMaster (fileModificationSkew 10)
+allowSystemOperations : Allowing user-supplied system call operations
+
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+Create time
+
+Create mesh for time = 0
+
+Selecting fvMeshTopoChanger refiner
+Selecting fvMeshMover motionSolver
+Selecting motion solver: rigidBodyMotion
+--> FOAM Warning : 
+    From function const Foam::HashTable<Foam::List<int>, Foam::word>& Foam::polyBoundaryMesh::groupPatchIndices() const
+    in file meshes/polyMesh/polyBoundaryMesh/polyBoundaryMesh.C at line 506
+    Removing patchGroup 'internal' which clashes with patch 3 of the same name.
+Selecting rigidBodySolver Newmark
+Selecting solver incompressibleVoF
+Selecting viscosity model constant
+Selecting viscosity model constant
+No MRF models present
+
+Courant Number mean: 0 max: 0
+Interface Courant Number mean: 0 max: 0
+Selecting turbulence model type RAS
+Selecting RAS turbulence model kEpsilon
+RAS
+{
+    model           kEpsilon;
+    turbulence      on;
+    printCoeffs     on;
+    Cmu             0.09;
+    C1              1.44;
+    C2              1.92;
+    C3              0;
+    sigmak          1;
+    sigmaEps        1.3;
+}
+
+GAMGPCG:  Solving for pcorr, Initial residual = 0, Final residual = 0, No Iterations 0
+
+PIMPLE: No convergence criteria found
+
+
+PIMPLE: No corrector convergence criteria found
+        Calculations will do 3 corrections
+
+
+PIMPLE: Operating solver in transient mode with 3 outer correctors
+
+
+forcesBase rigidBodyForces:
+    Not including porosity effects
+rigidBodyForces rigidBodyForces:
+    Not including porosity effects
+
+Starting time loop
+
+rigidBodyForces rigidBodyForces write:
+    sum of forces:
+        pressure : (-8.11489764274e-16 -6.92709778427e-14 -58.400892)
+        viscous  : (0 0 0)
+        porous   : (0 0 0)
+    sum of moments:
+        pressure : (2.61741583268e-14 -5.06625991159e-15 6.43864302152e-15)
+        viscous  : (0 0 0)
+        porous   : (0 0 0)
+
+Constructing face momentum Uf
+Courant Number mean: 0 max: 0
+Interface Courant Number mean: 0 max: 0
+deltaT = 0.0111111111111
+Time = 0.0111111s
+
+PIMPLE: Iteration 1
+Rigid-body motion of the floatingObject
+    Centre of rotation: (0.5 0.45 0.1)
+    Orientation: (1 0 -9.01356738081e-19 0 1 0 9.01356738081e-19 0 1)
+    Linear velocity: (0 -1.79591424037e-17 0)
+    Angular velocity: (0 1.62244212854e-16 0)
+    Linear acceleration: (0 -3.23264563266e-15 0)
+    Angular acceleration: (0 2.92039583138e-14 0)
+GAMGPCG:  Solving for pcorr, Initial residual = 0, Final residual = 0, No Iterations 0
+smoothSolver:  Solving for alpha.water, Initial residual = 0, Final residual = 0, No Iterations 0
+Phase-1 volume fraction = 0.531271477663  Min(alpha.water) = 0  Max(alpha.water) = 1
+MULES: Correcting alpha.water
+MULES: Correcting alpha.water
+Phase-1 volume fraction = 0.531271477663  Min(alpha.water) = 0  Max(alpha.water) = 1
+GAMGPCG:  Solving for p_rgh, Initial residual = 1, Final residual = 1.80231445051e-09, No Iterations 7
+time step continuity errors : sum local = 9.44224725849e-10, global = -1.99622939729e-10
+PIMPLE: Iteration 2
+Rigid-body motion of the floatingObject
+    Centre of rotation: (0.5 0.449998021353 0.1)
+    Orientation: (0.999999999997 0 2.38814844008e-06 0 1 0 -2.38814844008e-06 0 0.999999999997)
+    Linear velocity: (0 -0.000356156471973 0)
+    Angular velocity: (0 -0.000429866719216 0)
+    Linear acceleration: (0 -0.0641081649552 0)
+    Angular acceleration: (0 -0.0773760094588 0)
+GAMGPCG:  Solving for pcorr, Initial residual = 1, Final residual = 2.75284919073e-06, No Iterations 5
+smoothSolver:  Solving for alpha.water, Initial residual = 0.000241677861722, Final residual = 2.48575965749e-11, No Iterations 2
+Phase-1 volume fraction = 0.531271477681  Min(alpha.water) = 0  Max(alpha.water) = 1.00000000003
+Applying the previous iteration compression flux
+MULES: Correcting alpha.water
+MULES: Correcting alpha.water
+MULES: Correcting alpha.water
+Phase-1 volume fraction = 0.531271477681  Min(alpha.water) = -1.38406515373e-11  Max(alpha.water) = 1.00000000003
+GAMGPCG:  Solving for p_rgh, Initial residual = 0.00058906109507, Final residual = 2.89187270443e-09, No Iterations 4
+time step continuity errors : sum local = 9.89479387812e-08, global = 2.2323869713e-09
+PIMPLE: Iteration 3
+Rigid-body motion of the floatingObject
+    Centre of rotation: (0.5 0.449997684717 0.1)
+    Orientation: (0.999999999994 0 3.35007511328e-06 0 1 0 -3.35007511328e-06 0 0.999999999994)
+    Linear velocity: (0 -0.000416750884119 0)
+    Angular velocity: (0 -0.000603013520392 0)
+    Linear acceleration: (6.77626357803e-21 -0.0750151591414 -1.7763568394e-15)
+    Angular acceleration: (0 -0.108542433671 0)
+GAMGPCG:  Solving for pcorr, Initial residual = 1, Final residual = 1.68722718683e-06, No Iterations 5
+smoothSolver:  Solving for alpha.water, Initial residual = 7.01973378858e-05, Final residual = 1.26781477314e-11, No Iterations 2
+Phase-1 volume fraction = 0.53127147766  Min(alpha.water) = 0  Max(alpha.water) = 1.00000000001
+Applying the previous iteration compression flux
+MULES: Correcting alpha.water
+MULES: Correcting alpha.water
+MULES: Correcting alpha.water
+Phase-1 volume fraction = 0.53127147766  Min(alpha.water) = -1.90796333425e-10  Max(alpha.water) = 1.00000000001
+GAMGPCG:  Solving for p_rgh, Initial residual = 0.00050172642826, Final residual = 3.13693251316e-09, No Iterations 4
+time step continuity errors : sum local = 1.07021562736e-07, global = 1.82917009545e-08, cumulative = 1.82917009545e-08
+smoothSolver:  Solving for epsilon, Initial residual = 0.0124422937211, Final residual = 6.94860663107e-07, No Iterations 4
+smoothSolver:  Solving for k, Initial residual = 0.999999999997, Final residual = 7.42111651346e-07, No Iterations 7
+ExecutionTime = 0.483 s  ClockTime = 1 s
+
+rigidBodyForces rigidBodyForces write:
+    sum of forces:
+        pressure : (-0.926438454237 -1.22925383503 255.953605762)
+        viscous  : (-0.000657962209027 -0.000220331372398 0.00149501742803)
+        porous   : (0 0 0)
+    sum of moments:
+        pressure : (0.206525843543 -0.165421221426 -0.0224747739755)
+        viscous  : (1.92032036661e-05 -9.11076398739e-05 -1.8864819138e-05)
+        porous   : (0 0 0)
+
+Courant Number mean: 0.00307613283688 max: 0.121353045298
+Interface Courant Number mean: 0.000284374611252 max: 0.121353045298
+Selected 291 cells for refinement out of 11640.
+Refined from 11640 to 13677 cells.
+Selected 0 split points out of a possible 291.
+deltaT = 0.0126984126984
+Time = 0.0238095s
+
+PIMPLE: Iteration 1
+Rigid-body motion of the floatingObject
+    Centre of rotation: (0.5 0.449986148443 0.1)
+    Orientation: (0.999999999797 0 2.012615357e-05 0 1 0 -2.012615357e-05 0 0.999999999797)
+    Linear velocity: (0 -0.00140021226814 0)
+    Angular velocity: (0 -0.00203921883675 0)
+    Linear acceleration: (-2.71050543121e-20 -0.0798800088413 1.7763568394e-15)
+    Angular acceleration: (0 -0.117659903656 0)
+GAMGPCG:  Solving for pcorr, Initial residual = 1, Final residual = 2.02488856383e-06, No Iterations 5
+smoothSolver:  Solving for alpha.water, Initial residual = 0.000158543004401, Final residual = 8.78577836877e-10, No Iterations 2
+Phase-1 volume fraction = 0.531271477674  Min(alpha.water) = -1.26934276333e-17  Max(alpha.water) = 1.00000000704
+MULES: Correcting alpha.water
+MULES: Correcting alpha.water
+Phase-1 volume fraction = 0.531271477674  Min(alpha.water) = -2.67841058143e-15  Max(alpha.water) = 1.00000000704
+GAMGPCG:  Solving for p_rgh, Initial residual = 0.000566345401958, Final residual = 2.23705011454e-09, No Iterations 4
+time step continuity errors : sum local = 9.85964471332e-08, global = 1.3166489059e-08
+PIMPLE: Iteration 2
+Rigid-body motion of the floatingObject
+    Centre of rotation: (0.5 0.449986745251 0.1)
+    Orientation: (0.99999999978 0 2.09934502419e-05 0 1 0 -2.09934502419e-05 0 0.99999999978)
+    Linear velocity: (0 -0.00130621506057 0)
+    Angular velocity: (0 -0.0021758180626 0)
+    Linear acceleration: (0 -0.0650754486495 -1.7763568394e-15)
+    Angular acceleration: (0 -0.139174281727 0)
+GAMGPCG:  Solving for pcorr, Initial residual = 1, Final residual = 5.02759368418e-06, No Iterations 5
+smoothSolver:  Solving for alpha.water, Initial residual = 9.86444750122e-05, Final residual = 3.87002208674e-09, No Iterations 2
+Phase-1 volume fraction = 0.531271475313  Min(alpha.water) = 0  Max(alpha.water) = 1.00000000001
+Applying the previous iteration compression flux
+MULES: Correcting alpha.water
+MULES: Correcting alpha.water
+MULES: Correcting alpha.water
+Phase-1 volume fraction = 0.531271475313  Min(alpha.water) = -2.14843526473e-10  Max(alpha.water) = 1.00000000001
+GAMGPCG:  Solving for p_rgh, Initial residual = 0.000449017614609, Final residual = 3.48940678697e-09, No Iterations 4
+time step continuity errors : sum local = 1.53939116731e-07, global = 2.81754787295e-08
+PIMPLE: Iteration 3
+Rigid-body motion of the floatingObject
+    Centre of rotation: (0.5 0.449986295279 0.1)
+    Orientation: (0.999999999771 0 2.13864815976e-05 0 1 0 -2.13864815976e-05 0 0.999999999771)
+    Linear velocity: (0 -0.00137708571789 0)
+    Angular velocity: (0 -0.00223772050115 0)
+    Linear acceleration: (0 -0.0762375771774 0)
+    Angular acceleration: (0 -0.148923915799 0)
+GAMGPCG:  Solving for pcorr, Initial residual = 1, Final residual = 4.28137976115e-06, No Iterations 5
+smoothSolver:  Solving for alpha.water, Initial residual = 6.42686668618e-05, Final residual = 3.14082060247e-09, No Iterations 2
+Phase-1 volume fraction = 0.531271476766  Min(alpha.water) = 0  Max(alpha.water) = 1.00000000001
+Applying the previous iteration compression flux
+MULES: Correcting alpha.water
+MULES: Correcting alpha.water
+MULES: Correcting alpha.water
+Phase-1 volume fraction = 0.531271476766  Min(alpha.water) = -5.69581903642e-11  Max(alpha.water) = 1.00000000001
+GAMGPCG:  Solving for p_rgh, Initial residual = 0.0002153666993, Final residual = 4.87770392778e-09, No Iterations 3
+time step continuity errors : sum local = 2.15049475265e-07, global = 2.04723764668e-08, cumulative = 3.87640774213e-08
+smoothSolver:  Solving for epsilon, Initial residual = 0.00736711587613, Final residual = 4.61756938305e-07, No Iterations 6
+smoothSolver:  Solving for k, Initial residual = 0.571383763761, Final residual = 4.0966695106e-07, No Iterations 11
+ExecutionTime = 0.798 s  ClockTime = 1 s
+
+rigidBodyForces rigidBodyForces write:
+    sum of forces:
+        pressure : (-1.17526621902 -1.12214161205 256.42883655)
+        viscous  : (-0.00123072199489 0.000712073090684 0.00379937278958)
+        porous   : (0 0 0)
+    sum of moments:
+        pressure : (0.180876216967 -0.20508994886 -0.0320534404098)
+        viscous  : (-0.000190109495023 -9.0304708904e-05 -4.78325826676e-05)
+        porous   : (0 0 0)
+
+End
+

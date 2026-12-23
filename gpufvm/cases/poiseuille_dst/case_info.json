@@ -1,0 +1,14 @@
+{
+ "case": "gate1_poiseuille",
+ "Lx": 0.1,
+ "Ly": 0.01,
+ "nx": 100,
+ "ny": 20,
+ "rho": 1000.0,
+ "mu": 0.1,
+ "dp": 1.0,
+ "G": 10.0,
+ "umax": 0.00125,
+ "nu": 0.0001,
+ "regime": "newtonian"
+}

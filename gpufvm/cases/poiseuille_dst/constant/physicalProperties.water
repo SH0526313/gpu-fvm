@@ -1,0 +1,34 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      physicalProperties.water;
+}
+viscosityModel  muPhiGammaVoFDSTrb;
+muPhiGammaVoFDSTrbCoeffs
+{
+    nuC      1.5e-05;
+    phiMax   0.64;
+    q        2;
+    phi0     0;
+    nuL      1e-05;
+    tau0     6.782334e-03;
+    kHB      1.025237e-03;
+    nHB      1.0;
+    nuMax    0.03;
+    srMin    0.05;
+    jumpSwitch    on;
+    jumpTrigger   stress;
+    sigmaC        1.0;
+    jumpRatio     6.2;
+    gammaOffRatio 0.85;
+    tauLambda     2.5;
+    relaxFactor   0.2;
+    rbCoeff      2.0;
+    srRB         1.0;
+    lamA         0.5;
+    lamM         1.0;
+    lambdaTransport on;
+}
+rho  1268;

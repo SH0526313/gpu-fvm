@@ -1,0 +1,23 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    location    "system";
+    object      fvSolution;
+}
+
+PIMPLE
+{
+    nOuterCorrectors 1;
+    nCorrectors 2;
+    nNonOrthogonalCorrectors 1;
+    pRefCell -1;
+    pRefValue 0;
+}
+alphaControls
+{
+    nAlphaCorr 1;
+    nAlphaSubCycles 1;
+    cAlpha 0.7;
+}

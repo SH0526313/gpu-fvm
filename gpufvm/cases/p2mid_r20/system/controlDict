@@ -1,0 +1,112 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      controlDict;
+}
+application     foamRun;
+libs            ("libmuPhiGammaVoFDST.dll");
+solver          incompressibleVoF;
+startFrom latestTime;
+startTime       0;
+stopAt          endTime;
+endTime         143.2963;
+deltaT          5e-4;
+writeControl    adjustableRunTime;
+writeInterval   10.145;
+purgeWrite      0;
+writePrecision  8;
+adjustTimeStep  yes;
+maxCo           0.4;
+maxAlphaCo      0.4;
+maxDeltaT       0.01;
+runTimeModifiable yes;
+functions
+{
+    alphaVol
+    {
+        type volFieldValue;
+        libs ("libfieldFunctionObjects.so");
+        writeFields false;
+        select all;
+        operation volIntegrate;
+        fields (alpha.water);
+        writeControl writeTime;
+        executeAtEnd true;
+    }
+    forces_shell
+    {
+        type forces;
+        libs ("libforces.so");
+        patches (shell);
+        CofR (0 0 0);
+        rho rhoInf; rhoInf 1268; log true;
+        writeControl adjustableRunTime;
+        writeInterval 0.5;
+    }
+    forces_ball
+    {
+        type forces;
+        libs ("libforces.so");
+        patches (innerBall);
+        CofR (0 -0.019 0);
+        rho rhoInf; rhoInf 1268; log true;
+        writeControl adjustableRunTime;
+        writeInterval 0.5;
+    }
+    probes
+    {
+        type probes;
+        libs ("libsampling.so");
+        fields (alpha.water);
+        probeLocations
+        (
+            (0.03531 -0.01900 0)
+            (0.03593 -0.01080 0)
+            (0.03465 -0.00232 0)
+            (0.03126 0.00593 0)
+            (0.02578 0.01332 0)
+            (0.01840 0.01920 0)
+            (0.00958 0.02299 0)
+            (0.00000 0.02430 0)
+            (-0.00958 0.02299 0)
+            (-0.01840 0.01920 0)
+            (-0.02578 0.01332 0)
+            (-0.03126 0.00593 0)
+            (-0.03465 -0.00232 0)
+            (-0.03593 -0.01080 0)
+            (-0.03531 -0.01900 0)
+            (-0.03305 -0.02654 0)
+            (-0.02945 -0.03318 0)
+            (-0.02478 -0.03876 0)
+            (-0.01929 -0.04319 0)
+            (0.01929 -0.04319 0)
+            (0.02478 -0.03876 0)
+            (0.02945 -0.03318 0)
+            (0.03305 -0.02654 0)
+            (0.04650 0.00000 0)
+            (0.04492 0.01204 0)
+            (0.04027 0.02325 0)
+            (0.03288 0.03288 0)
+            (0.02325 0.04027 0)
+            (0.01204 0.04492 0)
+            (0.00000 0.04650 0)
+            (-0.01204 0.04492 0)
+            (-0.02325 0.04027 0)
+            (-0.03288 0.03288 0)
+            (-0.04027 0.02325 0)
+            (-0.04492 0.01204 0)
+            (-0.04650 0.00000 0)
+            (-0.04492 -0.01204 0)
+            (-0.04027 -0.02325 0)
+            (-0.03288 -0.03288 0)
+            (-0.02325 -0.04027 0)
+            (0.02325 -0.04027 0)
+            (0.03288 -0.03288 0)
+            (0.04027 -0.02325 0)
+            (0.04492 -0.01204 0)
+        );
+        writeControl writeTime;
+    }
+}

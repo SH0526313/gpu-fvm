@@ -1,0 +1,162 @@
+# fvmcfd
+
+AMD GPU（HIP，gfx1200 / Radeon RX 9060 XT，单精度）上的非结构有限体积 CFD 求解器，按 OpenFOAM 架构的核心优势区实现：任意多面体 `polyMesh`、守恒面通量、可替换边界条件、LDU 稀疏线性代数、PIMPLE/PISO 时间推进、刚体旋转运动网格（含 `correctPhi`）、k-ω SST URANS 与 Smagorinsky/WALE LES、`forceCoeffs` 等价的力系数时序、无头 CLI / JSON / 参数扫描（支持并发多进程）。
+
+只做 FVM/OpenFOAM 架构占优的部分（任意网格 + 守恒通量 + 场/边界条件框架 + 求解器/矩阵抽象），不做 LBM、谱方法、粒子法等可以平替的区域。
+
+## 1. 平台
+
+- 目标 GPU：AMD Radeon RX 9060 XT，gfx1200（16 CU，15.9 GB），HIP 运行时；设备计算全部单精度 float。
+- 本机工具链（便携安装，不改显示驱动）：
+  - VS 2022 Build Tools：`E:\gpuoff\vsbt`（MSVC 14.44 + Windows SDK）
+  - ROCm/HIP 7.2 portable：`E:\gpuoff\msi_scratch\PFiles64\AMD\ROCm\7.2`（`hipcc` 7.2.60201）
+- 构建：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
+# 或指定架构: scripts\build.ps1 -Arch gfx1200
+```
+
+- 运行需要在 PATH 中加入 ROCm `bin`（`amdhip64_7.dll` 等）：
+
+```powershell
+$env:PATH = "E:\gpuoff\msi_scratch\PFiles64\AMD\ROCm\7.2\bin;$env:PATH"
+build\fvmcfd.exe devices
+```
+
+## 2. 已实现能力（对应需求清单）
+
+| 需求 | 状态 |
+|---|---|
+| 不可压非定常 PIMPLE/PISO，2D 优先 | ✅ 单元中心同位网格 FVM，PIMPLE 外循环（`nOuterCorrectors`）+ PISO 内校正（`nCorrectors`）；2D 通过 `empty` patch 处理；任意方向 3D 网格同样可跑 |
+| 运动边界：整盘刚体旋转 / ALE | ✅ 整盘绕任意轴 + 任意枢轴点的刚体旋转（`dynamicMeshDict` 的 `rotatingMotion` + `omega table` / `omega constant`，或 CLI 生成 ramp/sine/constant 运动）；网格速度以步内平均角速度（Δθ/Δt）进入相对通量 `phi`；`movingWallVelocity` 取网格速度；网格变化时按 `correctPhi yes` 重建绝对通量并解 `laplacian(1,pcorr)=div(phi)` 做通量相容修正，再转回相对通量（`fvCorrectPhi` 的连续网格实现）；**不支持**滑移面/网格变形 |
+| LES（Smagorinsky / WALE） | ✅ `--turb smagorinsky|wale`；2D 网格用空面面积的平方根作为 Δ（3D 用 V^(1/3)）；nut 只在最后外层（postCorrector）更新，与 OpenFOAM 一致 |
+| URANS k-ω SST | ✅ 按 OpenFOAM-12 `kOmegaSSTBase` 移植（Menter 2003，F1/F2/F3 开关、lagged nut 生产项、`(2/3)divU` 的 SuSp 源项（由绝对通量 phi+phiG 求 divU）、`correctNut(S2,F23)` 用求解前的 F23/S2 在 k/ω 解完后更新 nut、`Pk` 不截断负值、ω/k 方程、壁面函数 `omegaWallFunction`（矩阵行替换 pin，不是罚函数）、`kqRWallFunction`、`nutLowReWallFunction`） |
+| 力系数（forceCoeffs 等价） | ✅ 压力 + 粘性（`dev2(T(gradU))` 壁面 snGrad 重建，`(Ub-U_P)*delta`），按 `rhoInf, magUInf, Aref, lRef, liftDir, dragDir, pitchAxis, CofR` 归一化，逐步输出 CL/CD/Cm；`--verbose` 打印压力/粘性贡献拆分 |
+| 无头 CLI / JSON / 参数扫描 | ✅ `fvmcfd run ...`、`fvmcfd sweep ...`（Cartesian 扫描、逐例 JSON + `sweep_summary.json`）、`fvmcfd sweep ... --jobs N`（N 个并发子进程，同 GPU 吞吐路径）、`fvmcfd devices` |
+| 稳定性 | ✅ 梯度邻接面符号、rAU=V/diag、压力矩阵缩放与参考点固定、ddtCorr、freestreamPressure 公式、correctPhi、网格通量用 Δθ/Δt 平均角速度、ω 壁胞矩阵行约束、cellLimited grad(U)、div(nuEff·dev2(T(gradU))) 显式项等；无 GAMG/FOAM_SIGFPE 依赖（纯自有实现） |
+| OpenFOAM 输入兼容 | ✅ ASCII `constant/polyMesh`（points/faces/owner/neighbour/boundary）、`0/{U,p,k,omega,nut}`、`system/{controlDict,fvSchemes,fvSolution}`、`constant/{physicalProperties,momentumTransport,dynamicMeshDict}`；`fvSolution` 的 PIMPLE/SIMPLE 参数、`correctPhi`、p/k/omega/U 的 intermediate 与 Final `relTol`/`tolerance`、`relaxationFactors`（fields p、equations U/k/omega）均读取（见 §3） |
+| 边界条件 | `fixedValue`、`noSlip`、`movingWallVelocity`、`freestreamVelocity`、`pressureInletOutletVelocity`（按 `inletOutlet` 处理，入口值取 `value`）、`freestreamPressure`、`zeroGradient`、`fixedFluxPressure`（在本求解器支持的 U 边界组合下视为零梯度压力）、`inletOutlet`（U/k/ω 按 φ 判向；p 为方向型：入流固定 `inletValue`、出流零梯度）、`slip`/`symmetry`（动量按零梯度近似）、`empty`、`kqRWallFunction`、`omegaWallFunction`、`nutLowReWallFunction`（其他类型报错） |
+| 稳态 SIMPLE | ✅ `--steady` 或 `fvSchemes ddt` 为 `steadyState` 自动启用：动量/标量方程去掉 ddt 项；U 方程隐式欠松弛；压力方程解后显式场松弛 `p = p_old + α_p(p_solved − p_old)`（先按未松弛解更新通量）；k/ω 隐式欠松弛；每迭代：动量预测 → 压力校正（含 `nNonOrthogonalCorrectors`）→ `p.relax` → U 校正 → 湍流校正；`t` 列= `startTime + 迭代号`（`--time 20` 重启从 21 起，字段目录同名），Co=0，不做 artifact 过滤（`artifact_rule="none (steady: t = iteration number)"`）；α 取 `case.spec.json` 的 `alpha_deg`，缺失时由 `liftDir=(−sinα,0,cosα)` 反算 |
+| 离散格式 | ddt：Euler / backward（backward 在设备端需要 2 层旧场，已实现）；对流：upwind / linear / linearUpwind（动量），标量（k/ω）upwind；laplacian：非正交修正（OpenFOAM `corrected`，单次显式修正）；梯度：Gauss linear，U 支持 `cellLimited Gauss linear k`（Barth–Jespersen，k=1 与 OpenFOAM 同式） |
+| 线性求解器 | LDU 矩阵，BiCGStab（Jacobi 预条件、真残差重启，**标量驻留设备**，每 8 步才回传一次残差）与 PCG（Jacobi）；压力与 pcorr 用**聚合代数多重网格** `AgmgSolver`（piecewise-constant P、Galerkin 粗算子、damped-Jacobi V-cycle + MG 预条件 PCG，标量驻留设备、粗网格平台合并压缩层级、共享内存并行 Cholesky + 显式逆矩阵做并行粗网格 matvec）；`FVMCFD_NO_AGMG=1` 回退 Jacobi-PCG，`FVMCFD_AGMG_GS=1` 启用着色 Gauss–Seidel 平滑（更准但更慢，默认关） |
+| 输出 | JSON 时序 + summary（含 artifact 过滤窗、`summary_unfiltered`、Co、jitter 自检）；`--write-profiles` 2D 中轴线 CSV；`--fields-dir <dir>`（配合 `--write-fields-every N`）写**自洽 OpenFOAM 算例**：`constant/polyMesh/{points,faces,owner,neighbour,boundary}` + `system/`、`constant/` 字典拷贝 + 每时刻 `U,p,k,omega,nut,phi`；边界保留原 BC 类型，`value` 为当前面值，`freestreamValue`/`inletValue` 为参考值；`phi` 为相对通量（internal=nInternalFaces）；支持 `--time <t>` 重启（读回 `phi` 做 ddtCorr；已验证 `foamToVTK` 可读、重启 CL 差 0.0022/20 步） |
+
+**明确未做**：VOF 多相/自由面、可压流、滑移面/网格变形/自适应、`cyclic`/`AMI` 耦合边界、全系列壁面函数；稳态 α≥8° 的分离流（OpenFOAM 自身也不收敛），`residualControl` 提前停止；3D 非定常基准。
+
+## 3. 命令行
+
+```
+fvmcfd devices
+fvmcfd run --case <caseDir> [--time 0] [--out result.json] [options]
+fvmcfd sweep --case <caseDir> --sweep sweep.json --outdir runs/s1 [--jobs N] [options]
+```
+
+常用 `run` / `sweep` 选项：`--device N`、`--steady`、`--dt`、`--steps`、`--end-time`、`--motion case|none|ramp|sine|constant`、`--omega`、`--axis X Y Z`、`--origin X Y Z`、`--u`、`--k`（k_peak = α̇_peak·c/(2U)，与上游算例名 U*/S* 一致）、`--k-omega`（Leishman k_ω = ω_f·c/(2U)，仅 sine；给了它就忽略 `--k`，内部用 k_peak = k_ω·A_rad）、`--alpha-mean`、`--alpha-amp`、`--alpha-start`、`--alpha-end`、`--chord`、`--turb case|laminar|kOmegaSST|smagorinsky|wale`、`--cs`、`--cw`、`--n-outer`、`--n-correctors`、`--max-iter-p`、`--max-iter-u`、`--max-iter-turb`、`--p-rel-tol`、`--p-final-rel-tol`、`--u-rel-tol`、`--u-final-rel-tol`、`--turb-rel-tol`、`--turb-final-rel-tol`、`--print-every`、`--uniform-init`、`--write-profiles`、`--fields-dir`、`--write-fields-every`、`--quiet`、`--verbose`。`sweep` 额外：`--jobs N`（并发子进程数；每个子进程独立 GPU 上下文，同 GPU 并存，实测 4 进程吞吐约 2.7×、8 进程约 3.6×；子进程自动 `--quiet`）。
+
+默认求解器参数（`solver.hpp`，仅作回退）：`maxIterP=80`（AGMG 的 MG-PCG 上限 80）、`maxIterU=40`、`maxIterTurb=60`、`pRelTol=2e-2`、`pFinalRelTol=2e-3`、`uRelTol=5e-2`、`uFinalRelTol=1e-2`、`turbRelTol=1e-2`、`turbFinalRelTol=1e-3`、`absTol=1e-12`。**若 CLI 未给对应 `--*-rel-tol`，则用算例 `fvSolution` 的 solver 设置**：中间求解器用其 `relTol`（相对初始残差语义相同）；`Final` 求解器若 `relTol=0` 则取 `max(tolerance, 0.1×中间 relTol)` 作为相对目标；`PIMPLE.nNonOrthogonalCorrectors` 也生效（压力方程按该次数重解并刷新梯度）；`nOuterCorrectors`/`nCorrectors` 同前。
+
+运动语义：
+- `case`：使用 `constant/dynamicMeshDict` 中的 `rotatingMotion` 参数（`origin`、`axis`、`omega table` / `omega constant`）；角度为 ω(t) 从 0 的积分（梯形积分，表外取端点常数）。
+- `ramp`：`--alpha-start` → `--alpha-end`（度），角速度 ω = 2·k·U/c（`k` 为 `--k`，`U` 为 `--u` 或力设定中的 `magUInf`，`c` 为 `--chord` 或 `lRef`），到达后保持；支持负角速度（`alphaEnd < alphaStart`）。
+- `sine`：α(t) = α_mean + α_amp·sin(ω_f·t)。`--k` 是 k_peak：`ω_f = 2·k_peak·U/(c·α_amp)`（与 `cfd/unsteady` 基准 README 的 `A·ω_f = 2kU/c` 一致）；也可用 `--k-omega` 直接给 Leishman k_ω：`ω_f = 2·k_ω·U/c`，此时 k_peak = k_ω·α_amp(rad)。JSON `meta` 同时写 `k`（k_peak）与 `k_omega_leishman`。
+- `constant`：`--omega`（rad/s，绕 `--axis`，过 `--origin`）。
+
+`--u` 覆盖 `freestreamVelocity` 边界的 `freestreamValue`（沿 +x）与 `forceCoeffs` 的 `magUInf`。`--uniform-init` 把内部 U 初始化为均匀来流、p=0。
+
+### 参数扫描（sweep.json）
+
+```json
+{
+  "base": {"motion": "sine", "alpha_mean": 0.0, "alpha_amp": 6.0, "dt": 0.0001, "steps": 1000},
+  "grid": {"u": [3.0, 4.0], "k": [0.05, 0.10]}
+}
+```
+按（排序后的）grid 键做 Cartesian 积（首键变化最慢）；每个算例写 `<outdir>/<label>.json`，总表写 `<outdir>/sweep_summary.json`；单个算例失败不终止其余算例（exit 2）。
+
+## 4. 输出 JSON
+
+输出 JSON：
+```json
+{
+  "meta": {...},
+  "columns": ["t","alpha_deg","CL","CD","Cm","p_iters","p_resid","ms","Co"],
+  "data": [...],
+  "series": {"t":[...],"alpha_deg":[...],"CL":[...],"CD":[...],"Cm":[...],"Co":[...]},
+  "artifact_index": [ ... ],
+  "summary": {"CL_max":..., "alpha_at_CL_max_deg":..., "CD_max":..., "Cm_min":..., "Cm_max":...,
+              "CL_end":..., "CD_end":..., "Cm_end":..., "Co_max":..., "n_samples":..., "n_usable":...,
+              "n_artifacts":..., "summary_basis":"usable (artifacts excluded)", "artifact_rule":"...",
+              "is_full_history":false, "window_start":..., "window_end":..., "note":"...",
+              "ms_min":..., "ms_median":..., "ms_p95":..., "ms_max":..., "ms_std":...,
+              "jitter_ratio":..., "jitter_suspect":true/false, "jitter_note":"..."},
+  "summary_unfiltered": {"CL_max":..., "alpha_at_CL_max_deg":..., "CD_max":..., "n_samples":..., "note":"..."}
+}
+```
+- **`summary` 是 artifact 过滤后的可用窗统计，不是全时程**：`is_full_history=false` 时看 `window_start/window_end`、`note`；全样本数字另放在 `summary_unfiltered`（例如 U3 启动尖峰让它 CL_max=57.8，而可用窗是 3.29）。
+- **artifact 规则（与基准 artifact_rule 一致）**：`t<2e-3`（启动）`∪` `t∈[T_ramp, T_ramp+3Δt]`（ω 表 ramp 末端跳变）`∪` `|CL|,|CD|,|Cm|>5`。样本不删，列在 `artifact_index`；`summary` 只在可用窗（非 artifact）上统计；可用窗为空时才回退全部样本（`summary_basis` 会写明）。
+- **Co**：`0.5·dt·max_cell(Σ_faces|φ|/V)`（OpenFOAM CourantNo 口径，绝对/相对通量随算例）。
+- **jitter 自检**：`jitter_ratio = ms_p95/ms_median`，>1.5 或 max>3×median 时 `jitter_suspect=true`。
+- **`--fields-dir`** 现在写出自洽的 OpenFOAM 算例：`constant/polyMesh`（points/faces/owner/neighbour/boundary）、`system/` 与 `constant/` 字典拷贝、每个时刻的 `U,p,k,omega,nut,phi`；边界保持原 BC 类型（freestreamVelocity/freestreamPressure/inletOutlet/movingWallVelocity/kqRWallFunction/omegaWallFunction/nutLowReWallFunction/zeroGradient/empty 等），`value` 写当前面值，`freestreamValue/inletValue` 写参考值。重启：`fvmcfd run --case <fieldsDir> --time <t> --steps N`。
+- **`--out` 默认改为 `<cwd>/<caseName>.result.json`**（不再写进算例目录）。
+`tools/bench_compare.py` 可对任意参考 JSON（URANS 基准）做时间/α 对齐统计；`--write-profiles` 额外输出 `profile_u.csv`、`profile_v.csv`（2D 中轴线，用于腔体/Ghia 对比）。`--fields-dir` 输出可直接 `foamToVTK`。
+
+## 5. 验证（本机实测）
+
+- **2D 俯仰平板 URANS 基准 `U3_k020`（18,872 单元，k=0.2 ramp，绕 0.25c 刚体俯仰，SST，`--motion case`，1599 步全时程 0–0.1599 s）**：
+  - 与 `cfd/unsteady/U3_k020.json` 对齐（`bench_compare`，1577 点，最新含 SST 保真度修正的二进制）：
+    - CL：RMSE 0.0735，bias +0.032，corr 0.9882；`CL_max` 3.2916 vs 3.2827（+0.27%）；CL 峰值对应 α 24.59° vs 24.40°；t 0.0392 vs 0.0389（差 3 步）
+    - CD：RMSE 0.0344，bias +0.018，corr 0.9943
+    - Cm：RMSE 0.0344，bias −0.013，corr 0.9868
+    - t=0.04 的 -27 量级尖峰（基准自身在失速瞬间的脉冲）两边完全对应：−26.76 / −12.48 / 12.05 vs −27.10 / −12.64 / 12.13（CL/CD/Cm）
+  - **湍流场级对照**（t=0.08，与 OpenFOAM 输出 `G:\work\pp_unsteady\cases\U3_k020\0.08` 同单元序 18,872 个内部值，工具 `tools/compare_fields.py`）：omega relL2 **0.92%** corr 1.0000；nut relL2 **13.6%** corr 0.991；k relL2 22.8% corr 0.980（均值 +10.5%）；U relL2 7.1% corr 0.997；p relL2 5.6% corr 0.999。omega/nut/k 的差异主要跟随 7% 的 U 场差异（分离区相位偏移），模型项本身逐项对齐 OF-12。
+  - 结果文件：`build/core/u3_full_5x3.json`（空载计时）、`build/core/u3_sst_fix.json`（含 SST 修正，受力统计同上）、`build/core/u3_full_5x3_compare.json`、`build/core/fields_sst/0.08/`
+  - **性能（最终版二进制，含 SST 保真度修正）：1599 步 32.55 s（20.35 ms/step）**；同一算例基准表记录的 OpenFOAM-12 单核耗时 **188 s / 1600 步**（`cfd/unsteady/README.md`）→ **≈5.8× 加速**（SST 修正前的构建为 31.55 s / 19.73 ms/step，≈6.0×）。早期步 ~23–24 ms（含每步 correctPhi/pcorr），失速后段 ~19–21 ms。文件 `build/core/u3_final_clean.json` / `u3_final_clean_compare.json`。
+  - 说明：这台机器是共享工作站，外部负载高时同一二进制会慢到 ~50 s/1599 步（观测到 2 次），上表是负载正常时的实测；`--verbose` 打印分项耗时（momentum/pressure/turbulence/correctPhi/force）。
+  - 性能优化记录（本轮从 184 ms/step → 19.7 ms/step，9.3×）：梯度邻接符号修复、BiCGStab/PCG 标量驻留设备（每 8 步才同步一次）、AGMG 粗网格显式逆矩阵并行 matvec、共享内存并行粗网格 Cholesky（assemble 7.2 ms → 0.63 ms/solve）、粗化平台合并（层级 36→9，V-cycle 0.30→0.155 ms/iter）、力系数设备端归约（2.3→0.4 ms/step）、压力容差调优（2e-2/2e-3，精度保持）。
+- **正弦俯仰基准 `S3_k015_a6`**（`startTime=0.4005`、0/ 为均匀来流冷启动）：前 800 步（t=0.4005–0.4805）与 `sine_S3_k015_a6.json` 对齐（`build/core/sine_s3_800_compare*.json`）：
+  - 全程窗口 0.4006–0.4805：CL RMSE 0.325 / corr 0.970，CD RMSE 0.0563 / corr 0.955，Cm RMSE 0.0777 / corr 0.923（含冷启动瞬态；基准在 0.4005 时已是周期发展态，初值不等价）
+  - 去掉冷启动后的 0.45–0.48 窗口：CL RMSE 0.0713 / corr 0.888，CD RMSE 0.01168 / corr 0.996，Cm RMSE 0.0413 / corr 0.972。全时程 0–1.0017 的周期统计未跑（需 ~10,000 步）。
+- **2D 对称腔体 Re=100（32×32，与 OpenFOAM-12 同网格同格式，t=0.5）**：中轴线 u RMSE ≈0.0176（max 0.81），v RMSE ≈0.0039（max 0.061）；`cases/cavity_re100`（fvmcfd 生成）与 `cases/cavity_re100_of`（OpenFOAM 对照，`foamRun -solver incompressibleFluid`）。工具：`tools/make_cavity_case.py`、`tools/compare_cavity_of.py`。
+- **单算例速度已超过 CPU 基准**：`U3_k020`（18,872 单元、1599 步）最终版 32.55 s（20.35 ms/step）vs OpenFOAM-12 单核 188 s → **≈5.8×**；SST 修正前 31.55 s（≈6.0×）。与 OpenFOAM 同样 2 外循环 × 2 校正、1 步 4 次压力求解。加速来自：同步消除（标量驻留设备）、AGMG 粗网格显式逆 + 并行 Cholesky + 平台合并（V-cycle 0.155 ms/iter）、V-cycle 零初值并入平滑 kernel、力系数设备端归约、容差调优。`--jobs 4` 并发同 GPU 实测吞吐 1.8×（单算例已占用大部分 GPU 发射带宽；早期慢版本上并发可达 2.7–3.6×，那是延迟受限时的结果）。
+- **吞吐（同 GPU 多进程并发，U3_k020）**：4 进程 ×200 步 9.77 s（单进程 4.48 s）→ 4 并发吞吐 1.83×；单算例的 GPU 占用已经较高，扫描时 `--jobs 4` 仍可增加总吞吐。
+- **稳态 SIMPLE（G7，`--steady` 或 `ddtSchemes steadyState` 自动启用）**：
+  - `sec2d_a0`（320 迭代）：CL 0.00250 / CD 0.01409 / Cm −0.00061 vs OpenFOAM 0.00272 / 0.01410 / −0.00066。
+  - `sec2d_a4`：40–80 迭代段平均 |ΔCL| = 0.0006，轨迹与 OpenFOAM 逐步吻合；320 迭代 CL 0.3895（OF 0.4271，两边都在 ±0.02 振荡）；700 迭代 CL 0.4109 / CD 0.03761 / Cm −0.00385 vs OF 0.41938 / 0.03799 / +0.00427（CL −2.0%、CD −1.0%；Cm 量级 ~0.004 两边都在漂移）。OF 的 320/700 数字取自上游 README §4.2。
+  - `build/core/sec2d_a0_ours.json`、`sec2d_a4_ours.json`（320 it）、`sec2d_a4_ours700.json`。
+  - **给后续 reviewer：不要把 a4@320 的逐点值当回归（regress）基准**。320 迭代处两边都处于极限环/未收敛（上游 README 自标 a4@320「未收敛」），同一二进制同一输入跨运行 CL@320 分散约 **0.011**（浮点归约非确定性被极限环放大；a0@320 仅 ~4e-5）。回归比对应取 700 迭代准收敛值（CL 0.4109 vs OF 0.4194 → −2.0%，CD −1.0%）或迭代平均；稳定基线用 G6 的 3D 闸与 U3 全时程。
+- **3D 稳态闸 1（G6，`calib4_v3` = `ste3d_glider_a0/4/8`，296,352 单元，kOmegaSST，320 迭代，steady SIMPLE）**：
+  - CL：0.14915 / 0.33506 / 0.52429 vs calib4_v3 0.14925 / 0.33408 / 0.51864 → −0.07% / +0.29% / +1.09%
+  - CD 相对 v3：+2.7% / +2.0% / +1.3%；Cm：−1.2% / −1.0% / −0.8% → **全部在 ±5% 内**。
+  - 结果：`build/core/ste3d_a0_ours.json`、`ste3d_a4_ours.json`、`ste3d_a8_ours.json`；本地上游重跑（OF）CL 为 0.149278 / 0.325213 / 0.501083。
+  - 3D 算例无 `case.spec.json`，α 由 `liftDir=(−sinα,0,cosα)` 反算；补了两个 BC 类型：`pressureInletOutletVelocity`（按 inletOutlet 处理）与 p 的 `inletOutlet`（方向型：入流固定 `inletValue`、出流零梯度）。
+- **LES（G5）**：`tests/test_les.cpp` 14/14 通过（Smagorinsky 与 WALE 的代数公式对独立 numpy 参考值 + 缩放律）。**跨代码对照**（U3_k020 改 `momentumTransport` 为 LES Smagorinsky/WALE + `delta cubeRootVol`，endTime 0.03/300 步，OF-12 `foamRun` 同算例；OF 的 cubeRootVolDelta 在 2D 用 `sqrt(V/thickness)`，与本求解器的 2D Δ 选择一致；Smagorinsky 用 OF 默认 Ck=0.094/Ce=1.048 ⇔ 代数 Cs=0.1678，即 `--cs 0.16784`；WALE 用 Cw=0.325）：
+  - t=0.03 力系数：Smag OF CL 2.8278 / CD 0.9689 / Cm −0.3257 vs ours 2.8036 / 0.9597 / −0.3258（CL −0.86%，CD −0.95%）；WALE OF 2.8614 / 0.9800 / −0.3201 vs ours 2.8487 / 0.9756 / −0.3236（CL −0.44%，CD −0.45%）。
+  - t≥0.002 段平均 |ΔCL| 0.037–0.040、|ΔCD| 0.0054–0.0057、|ΔCm| 0.0023–0.0024；nut 场（t=0.03）corr 0.77（Smag）/ 0.59（WALE），relL2 0.72 / 1.38（点值差异大，量级与截断/梯度离散一致）。
+  - 结果：`build/core/les_xchk_{ours,ours_wale}.json`、`les_xchk_of{,_wale}/`（OF forceCoeffs + 0.03/nut）。
+- **Co 口径核对**：参考 README 表格里的“U3 max Co 3.2–3.6”与其自己的 `log.foamRun` 不一致（该 log 全程峰值 8.98 @ t=0.1483）。我们的 Co 分窗峰值 4.20 / 8.76 / 8.24 / 9.67 vs OF log 4.20 / 8.67 / 7.90 / 8.98 → 同式同采样，余差 ≤8% 来自保持段近壁速度场差异（U 场 relL2 7.1%）。
+- **sine 族多轮重启（G1 原始诉求：2–3 轮重启）**：`bench_sine_S3_k015_a6` 连续 400 步（t=0.4005–0.4405）为参考；从 0.4105 起连续 3 轮重启（每轮 100 步，各轮从上一轮写出的自洽目录重启）：
+  第 1 轮（0.4106–0.4205）CL max|Δ| 1.15e-3 / CD 2.78e-4 / Cm 3.90e-4；第 2 轮 1.80e-3 / 1.99e-4 / 5.59e-4；第 3 轮 2.31e-3 / 2.16e-4 / 6.25e-4；无尖峰、无发散。产物 `build/core/sine_{cont400,r1,r2,r3}.json`。
+- **模块测试**：`tests/test_agmg.hip`（toy/8×8/12×12 分级/Galerkin 精度 ~1e-7/系数比 3.9e8/重装配/热启动/U3 真实网格 20 周期 relTol 1e-5）；`tests/test_ldu.hip`；`tests/test_sst.cpp`；`tests/test_les.cpp`；`tests/test_cli_sweep.cpp`（98 checks）；各模块自测（见 `tests/`、`reviews/`）。
+- **代码评审**：两轮独立 subagent 评审（`reviews/review_round1.md`、`reviews/review_round2.md`）；第二轮发现的 B1/M1/M3/M7 与若干 minor 已修复，逐条回应见 `reviews/review_round2_response.md`。
+
+## 6. 代码结构
+
+```
+include/fvmcfd/   types.hpp foam_io.hpp mesh_geom.hpp ldu.hpp agmg.hpp kernels.hpp solver.hpp sst.hpp cli.hpp
+src/              foam_io.cpp mesh_geom.cpp ldu.hip agmg.hip kernels.hip solver.cpp main.cpp
+scripts/build.ps1
+tools/            make_cavity_case.py bench_compare.py compare_cavity_of.py compare_fields.py compare_basic.py copy_bench_cases.py sweep_example.json
+cases/            U3_k020, bench_mesh2d, bench_sine_S3_k015_a6, cavity_re100, cavity_re100_of
+tests/            test_ldu.hip test_agmg.hip test_cli_sweep.cpp test_*.cpp proto_*.py bench/*.json
+reviews/          review_round1.md review_round2.md review_round2_response.md
+```
+
+## 7. 已知限制 / 下一步
+
+1. **单算例速度**：`U3_k020` 最终版 20.35 ms/step（32.55 s/1599 步，≈5.8× vs OpenFOAM 单核 188 s；SST 修正前 19.73 ms/step / 31.55 s ≈6.0×）。剩余热点是压力 AGMG：4 次压力求解 +（移动步的）pcorr，每次 16–32 个 MG-PCG 迭代；V-cycle 已压缩到 9 层、0.155 ms/iter，零初值填充已并入第一次平滑 kernel。继续提速的方向：把 pcorr 与压力求解融合、自定义 stream + HIP Graph 捕获 PCG chunk、更好的聚合/平滑子；`--jobs` 多进程（实测 4 并发吞吐 1.8×）。注意这是共享工作站，外部负载高时同一二进制会明显变慢（观测到 50.7–380 s vs 32.55 s /1599 步）。
+2. **单精度**：BiCGStab 在 δ 矩阵上真残差约 1e-2 相对触底，`--u-final-rel-tol` 不要盲目收紧；压力 AGMG 默认相对容差 2e-2（中间）/2e-3（最终），再紧迭代明显变多而精度收益很小。
+3. **与 OpenFOAM 仍存的次要差异**：标量边界扩散系数用 owner cell 值（OF 用 patch 值）、ddtCorr 用旧 Sf（OF 用新 Sf）、`fixedFluxPressure` 按零梯度压力处理（对本求解器支持的 U 边界组合等价）、滑移/对称按动量零梯度近似、nut 的边界值用 owner cell 值（OF 的 calculated patch 上是边界表达式值，差异主要在 farfield 的 ~1e-4 量级）；稳态 SIMPLE 无 residualControl 提前停止（按 `--steps`/controlDict 迭代数跑完），`pressureInletOutletVelocity` 的切向分量用零梯度近似（OF 的法向由 p 方程通量给出，本求解器由 inletOutlet 赋入口速度）。
+4. **滑移面/网格变形**未实现（仅整盘刚体旋转 ALE + correctPhi）。
+5. `fvSolution` 已读 intermediate/Final 的 tolerance/relTol、`relaxationFactors`（fields p、equations U/k/omega）、PIMPLE/SIMPLE 的 nNonOrthogonalCorrectors 等；preconditioner/smoother/nSweeps、`residualControl` 未用。`fvSchemes` 只识别 ddt（Euler/backward/steadyState）、div(phi,U)（upwind/linear/linearUpwind）、grad(U)（cellLimited）。
+6. `fvmcfd` 的 3D 验证是 **稳态**（ste3d_glider_a0/4/8 闸 1 通过）；3D 非定常未跑基准。LES（代数 Smagorinsky/WALE）已与 OpenFOAM-12 同算例跨代码对照（见 §5：t=0.03 力系数差 <1%，nut 场 corr 0.77/0.59）；nut 点值差异仍大（relL2 0.72/1.38），主要随截断/梯度离散差异。

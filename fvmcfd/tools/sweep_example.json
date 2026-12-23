@@ -1,0 +1,4 @@
+{
+  "base": {"motion": "sine", "alpha_mean": 0, "steps": 100, "dt": 0.001},
+  "grid": {"u": [3, 4], "k": [0.05, 0.1], "alpha_amp": [6]}
+}

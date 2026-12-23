@@ -1,0 +1,119 @@
+{
+  "label": "U3_k020_columns",
+  "ours_path": "D:\\_c_offload\\default-workspace\\fvmcfd\\tests\\bench\\selftest_ours_columns.json",
+  "ref_path": "G:\\workplace\\paper-plane\\cfd\\unsteady\\U3_k020.json",
+  "schema": {
+    "ours": "columns+data",
+    "ref": "series-dict",
+    "columns_found": {
+      "t": true,
+      "alpha_deg": true,
+      "CL": true,
+      "CD": true,
+      "Cm": true
+    }
+  },
+  "settings": {
+    "align": "time",
+    "interpolation": "linear (bisect; no extrapolation; duplicate x averaged)",
+    "time_window_requested": [
+      0.02,
+      0.12
+    ],
+    "overlap": [
+      0.02,
+      0.12
+    ],
+    "artifact_policy": "excluded artifact_index and |CL|>5 from each dataset; non-finite always excluded",
+    "ours_artifact_count": 0,
+    "ref_artifact_count": 23,
+    "ours_t_ramp": null,
+    "ref_t_ramp": 0.039857278591216655,
+    "ref_period": null,
+    "ref_is_sine": false
+  },
+  "n_targets": 998,
+  "metrics": {
+    "CL": {
+      "n": 998,
+      "rmse": 0.0,
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "bias": 0.0,
+      "corr": 1.0
+    },
+    "CD": {
+      "n": 998,
+      "rmse": 0.0,
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "bias": 0.0,
+      "corr": 1.0
+    },
+    "Cm": {
+      "n": 998,
+      "rmse": 0.0,
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "bias": 0.0,
+      "corr": 1.0
+    }
+  },
+  "physical": {
+    "ours": {
+      "n_clean": 1597,
+      "t_first": 0.0,
+      "t_last": 0.1599,
+      "CL_max": 3.282704,
+      "alpha_at_CL_max_deg": 24.39956,
+      "t_at_CL_max": 0.0389
+    },
+    "ref": {
+      "n_clean": 1577,
+      "t_first": 0.002,
+      "t_last": 0.1599,
+      "CL_max": 3.282704,
+      "alpha_at_CL_max_deg": 24.39956,
+      "t_at_CL_max": 0.0389,
+      "Cm_at_alpha4": -0.3195930931122449,
+      "ramp_alpha_min": 1.25448,
+      "ramp_alpha_max": 24.96407,
+      "hold_source": "T_ramp",
+      "hold_t0": 0.039857278591216655,
+      "hold_t1": 0.1599,
+      "hold_n": 1198,
+      "hold_CL_mean": 1.9713178388981636,
+      "hold_CL_min": 1.260552,
+      "hold_CL_max": 2.435005,
+      "hold_Cm_mean": -0.36471267278798
+    },
+    "delta_ours_minus_ref": {
+      "CL_max": 0.0,
+      "alpha_at_CL_max_deg": 0.0,
+      "t_at_CL_max": 0.0
+    }
+  },
+  "ref_reported_summary": {
+    "CL_max": 3.28270392,
+    "alpha_at_CL_max_deg": 24.39955848401325,
+    "t_at_CL_max": 0.0389,
+    "CD_at_CL_max": 1.4911375,
+    "Cm_at_CL_max": -0.34738,
+    "CL_linear_ref_at_peak": 2.5582937070487892,
+    "CL_peak_over_linear": 1.2831614724123603,
+    "Cm_attached_mean": -0.3195636661041667,
+    "Cm_at_alpha4": -0.3195928589549345,
+    "alpha_moment_break_deg": null,
+    "alpha_max_deg": 24.99968638099635,
+    "t_last": 0.1599,
+    "n_steps": 1599.0,
+    "hold_CL_mean": 1.9713178404674454,
+    "hold_CL_min": 1.26055224,
+    "hold_CL_max": 2.43500533,
+    "hold_Cm_mean": -0.36471267360116866,
+    "CL_end": 1.26055224,
+    "CD_end": 0.611599446,
+    "Cm_end": -0.426028064
+  },
+  "warnings": []
+}

@@ -1,0 +1,1148 @@
+/*---------------------------------------------------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+/*   Windows 32 and 64 bit porting by blueCAPE: http://www.bluecape.com.pt   *\
+|  Based on Windows porting (2.0.x v4) by Symscape: http://www.symscape.com   |
+\*---------------------------------------------------------------------------*/
+Build  : 12-8e8552546d20
+Exec   : foamRun -solver incompressibleFluid
+Date   : Dec 20 2026
+Time   : 04:05:41
+Host   : "WIN-20260923RFE"
+PID    : 15772
+I/O    : uncollated
+Case   : D:/_c_offload/default-workspace/fvmcfd/cases/cavity_re100_of
+nProcs : 1
+SigFpe : Enabling floating point exception trapping (FOAM_SIGFPE).
+fileModificationChecking : Monitoring run-time modified files using timeStampMaster (fileModificationSkew 10)
+allowSystemOperations : Allowing user-supplied system call operations
+
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+Create time
+
+Create mesh for time = 0
+
+Selecting solver incompressibleFluid
+Selecting viscosity model constant
+Selecting turbulence model type laminar
+Selecting laminar stress model Stokes
+No MRF models present
+
+Courant Number mean: 0 max: 0
+
+PIMPLE: No convergence criteria found
+
+
+PIMPLE: Operating solver in transient mode with 1 outer corrector
+PIMPLE: Operating solver in PISO mode
+
+
+
+Starting time loop
+
+Courant Number mean: 0 max: 0
+Time = 0.005s
+
+smoothSolver:  Solving for Ux, Initial residual = 1, Final residual = 6.97641, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0, Final residual = 0, No Iterations 0
+DICPCG:  Solving for p, Initial residual = 1, Final residual = 8.84614e-10, No Iterations 83
+time step continuity errors : sum local = 6.04421e-14, global = 1.1382e-21
+DICPCG:  Solving for p, Initial residual = 0.329197, Final residual = 4.82163e-10, No Iterations 81
+time step continuity errors : sum local = 6.41955e-14, global = -1.80491e-21, cumulative = -1.80491e-21
+ExecutionTime = 0.063 s  ClockTime = 0 s
+
+Courant Number mean: 0.00104294 max: 0.01335
+Time = 0.01s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.307865, Final residual = 0.768634, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.32744, Final residual = 0.369814, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.307526, Final residual = 5.88927e-10, No Iterations 79
+time step continuity errors : sum local = 5.03164e-14, global = -1.479e-21
+DICPCG:  Solving for p, Initial residual = 0.22528, Final residual = 6.34524e-10, No Iterations 79
+time step continuity errors : sum local = 6.52066e-14, global = -1.94594e-22, cumulative = -1.9995e-21
+ExecutionTime = 0.1 s  ClockTime = 0 s
+
+Courant Number mean: 0.00196208 max: 0.0250049
+Time = 0.015s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.173314, Final residual = 0.695341, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.189432, Final residual = 0.379795, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.337144, Final residual = 7.24462e-10, No Iterations 79
+time step continuity errors : sum local = 7.41368e-14, global = -1.14813e-21
+DICPCG:  Solving for p, Initial residual = 0.272389, Final residual = 7.67396e-10, No Iterations 79
+time step continuity errors : sum local = 9.53716e-14, global = 1.893e-21, cumulative = -1.065e-22
+ExecutionTime = 0.137 s  ClockTime = 0 s
+
+Courant Number mean: 0.00279067 max: 0.0351927
+Time = 0.02s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.119068, Final residual = 0.663049, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.130022, Final residual = 0.397586, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.371639, Final residual = 5.90636e-10, No Iterations 80
+time step continuity errors : sum local = 6.92385e-14, global = 1.00585e-21
+DICPCG:  Solving for p, Initial residual = 0.307983, Final residual = 8.73718e-10, No Iterations 79
+time step continuity errors : sum local = 1.23916e-13, global = -5.76545e-22, cumulative = -6.83044e-22
+ExecutionTime = 0.172 s  ClockTime = 0 s
+
+Courant Number mean: 0.00354623 max: 0.0441189
+Time = 0.025s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0894058, Final residual = 0.643113, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0971599, Final residual = 0.415279, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.404208, Final residual = 5.5804e-10, No Iterations 80
+time step continuity errors : sum local = 7.24843e-14, global = 6.63068e-21
+DICPCG:  Solving for p, Initial residual = 0.336698, Final residual = 7.81728e-10, No Iterations 78
+time step continuity errors : sum local = 1.22887e-13, global = 6.79529e-22, cumulative = -3.51552e-24
+ExecutionTime = 0.21 s  ClockTime = 0 s
+
+Courant Number mean: 0.00423824 max: 0.0519588
+Time = 0.03s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0705228, Final residual = 0.626585, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0764508, Final residual = 0.43129, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.431596, Final residual = 8.13384e-10, No Iterations 79
+time step continuity errors : sum local = 1.14841e-13, global = -8.33136e-21
+DICPCG:  Solving for p, Initial residual = 0.360385, Final residual = 7.6013e-10, No Iterations 79
+time step continuity errors : sum local = 1.2881e-13, global = -2.05885e-21, cumulative = -2.06237e-21
+ExecutionTime = 0.245 s  ClockTime = 0 s
+
+Courant Number mean: 0.00487401 max: 0.0588615
+Time = 0.035s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0574733, Final residual = 0.612262, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0623119, Final residual = 0.445189, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.454753, Final residual = 6.43741e-10, No Iterations 80
+time step continuity errors : sum local = 9.7252e-14, global = -4.63221e-21
+DICPCG:  Solving for p, Initial residual = 0.380332, Final residual = 6.0266e-10, No Iterations 80
+time step continuity errors : sum local = 1.0892e-13, global = -6.77378e-21, cumulative = -8.83615e-21
+ExecutionTime = 0.284 s  ClockTime = 0 s
+
+Courant Number mean: 0.00546147 max: 0.0649545
+Time = 0.04s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0480321, Final residual = 0.599752, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.052125, Final residual = 0.457083, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.472861, Final residual = 7.08838e-10, No Iterations 78
+time step continuity errors : sum local = 1.13972e-13, global = -1.20967e-20
+DICPCG:  Solving for p, Initial residual = 0.39687, Final residual = 9.36004e-10, No Iterations 79
+time step continuity errors : sum local = 1.78708e-13, global = -2.21023e-21, cumulative = -1.10464e-20
+ExecutionTime = 0.321 s  ClockTime = 0 s
+
+Courant Number mean: 0.00600404 max: 0.0703471
+Time = 0.045s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0408889, Final residual = 0.588699, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0444898, Final residual = 0.46722, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.487945, Final residual = 5.22918e-10, No Iterations 80
+time step continuity errors : sum local = 8.83008e-14, global = 8.07328e-21
+DICPCG:  Solving for p, Initial residual = 0.410999, Final residual = 7.459e-10, No Iterations 79
+time step continuity errors : sum local = 1.49375e-13, global = 4.36007e-21, cumulative = -6.68631e-21
+ExecutionTime = 0.355 s  ClockTime = 0 s
+
+Courant Number mean: 0.00650948 max: 0.0751314
+Time = 0.05s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0354345, Final residual = 0.578822, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0385199, Final residual = 0.475676, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.502332, Final residual = 9.92815e-10, No Iterations 79
+time step continuity errors : sum local = 1.75591e-13, global = 5.99541e-21
+DICPCG:  Solving for p, Initial residual = 0.42375, Final residual = 5.73878e-10, No Iterations 80
+time step continuity errors : sum local = 1.19745e-13, global = 2.12668e-21, cumulative = -4.55963e-21
+ExecutionTime = 0.389 s  ClockTime = 0 s
+
+Courant Number mean: 0.00697884 max: 0.0793879
+Time = 0.055s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0312366, Final residual = 0.57001, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0338668, Final residual = 0.48282, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.514116, Final residual = 7.59633e-10, No Iterations 80
+time step continuity errors : sum local = 1.39213e-13, global = -1.30364e-20
+DICPCG:  Solving for p, Initial residual = 0.435005, Final residual = 7.59476e-10, No Iterations 80
+time step continuity errors : sum local = 1.64043e-13, global = -4.56604e-22, cumulative = -5.01623e-21
+ExecutionTime = 0.423 s  ClockTime = 0 s
+
+Courant Number mean: 0.00741572 max: 0.0831881
+Time = 0.06s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.027886, Final residual = 0.562295, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0300829, Final residual = 0.485909, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.523244, Final residual = 9.15495e-10, No Iterations 80
+time step continuity errors : sum local = 1.73457e-13, global = 1.24673e-20
+DICPCG:  Solving for p, Initial residual = 0.44385, Final residual = 8.51471e-10, No Iterations 80
+time step continuity errors : sum local = 1.89885e-13, global = -7.19316e-21, cumulative = -1.22094e-20
+ExecutionTime = 0.456 s  ClockTime = 0 s
+
+Courant Number mean: 0.00782558 max: 0.0865896
+Time = 0.065s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.025137, Final residual = 0.555141, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0270152, Final residual = 0.486796, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.530675, Final residual = 9.88887e-10, No Iterations 80
+time step continuity errors : sum local = 1.93164e-13, global = -2.14405e-21
+DICPCG:  Solving for p, Initial residual = 0.451441, Final residual = 9.07613e-10, No Iterations 80
+time step continuity errors : sum local = 2.08285e-13, global = -4.56025e-21, cumulative = -1.67696e-20
+ExecutionTime = 0.489 s  ClockTime = 0 s
+
+Courant Number mean: 0.0082105 max: 0.0896422
+Time = 0.07s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0228488, Final residual = 0.548247, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0244704, Final residual = 0.486146, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.537055, Final residual = 4.02606e-10, No Iterations 81
+time step continuity errors : sum local = 8.07985e-14, global = -5.45277e-21
+DICPCG:  Solving for p, Initial residual = 0.457823, Final residual = 9.51187e-10, No Iterations 80
+time step continuity errors : sum local = 2.23914e-13, global = 4.86134e-21, cumulative = -1.19083e-20
+ExecutionTime = 0.522 s  ClockTime = 0 s
+
+Courant Number mean: 0.00857155 max: 0.0923892
+Time = 0.075s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0209264, Final residual = 0.541872, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0223293, Final residual = 0.484686, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.542292, Final residual = 4.1086e-10, No Iterations 81
+time step continuity errors : sum local = 8.45071e-14, global = -7.94093e-22
+DICPCG:  Solving for p, Initial residual = 0.463408, Final residual = 9.83283e-10, No Iterations 80
+time step continuity errors : sum local = 2.36799e-13, global = 7.25851e-21, cumulative = -4.64979e-21
+ExecutionTime = 0.557 s  ClockTime = 0 s
+
+Courant Number mean: 0.00891085 max: 0.0948688
+Time = 0.08s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.019284, Final residual = 0.535907, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0205143, Final residual = 0.482781, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.547206, Final residual = 4.18342e-10, No Iterations 81
+time step continuity errors : sum local = 8.79781e-14, global = -1.02967e-20
+DICPCG:  Solving for p, Initial residual = 0.468391, Final residual = 3.63073e-10, No Iterations 81
+time step continuity errors : sum local = 8.9299e-14, global = 1.2105e-20, cumulative = 7.45517e-21
+ExecutionTime = 0.591 s  ClockTime = 1 s
+
+Courant Number mean: 0.00923032 max: 0.0971127
+Time = 0.085s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0178727, Final residual = 0.530255, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0189564, Final residual = 0.480661, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.5518, Final residual = 4.24362e-10, No Iterations 81
+time step continuity errors : sum local = 9.10368e-14, global = -1.93229e-21
+DICPCG:  Solving for p, Initial residual = 0.473146, Final residual = 3.68809e-10, No Iterations 81
+time step continuity errors : sum local = 9.23389e-14, global = -6.01278e-21, cumulative = 1.4424e-21
+ExecutionTime = 0.626 s  ClockTime = 1 s
+
+Courant Number mean: 0.00953165 max: 0.0991488
+Time = 0.09s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0166425, Final residual = 0.524891, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0176079, Final residual = 0.478599, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.55571, Final residual = 4.29865e-10, No Iterations 81
+time step continuity errors : sum local = 9.38617e-14, global = -2.2764e-21
+DICPCG:  Solving for p, Initial residual = 0.477366, Final residual = 3.73671e-10, No Iterations 81
+time step continuity errors : sum local = 9.50889e-14, global = -7.55878e-21, cumulative = -6.11638e-21
+ExecutionTime = 0.661 s  ClockTime = 1 s
+
+Courant Number mean: 0.00981636 max: 0.101002
+Time = 0.095s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0155615, Final residual = 0.519806, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0164287, Final residual = 0.476743, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.558318, Final residual = 4.35076e-10, No Iterations 81
+time step continuity errors : sum local = 9.66031e-14, global = -7.94093e-23
+DICPCG:  Solving for p, Initial residual = 0.480938, Final residual = 3.77632e-10, No Iterations 81
+time step continuity errors : sum local = 9.75954e-14, global = 2.37235e-21, cumulative = -3.74403e-21
+ExecutionTime = 0.698 s  ClockTime = 1 s
+
+Courant Number mean: 0.0100916 max: 0.102693
+Time = 0.1s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0146025, Final residual = 0.51508, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0153924, Final residual = 0.475465, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.562716, Final residual = 4.38818e-10, No Iterations 81
+time step continuity errors : sum local = 9.90483e-14, global = -1.23084e-20
+DICPCG:  Solving for p, Initial residual = 0.484184, Final residual = 3.8033e-10, No Iterations 81
+time step continuity errors : sum local = 9.97556e-14, global = -9.75411e-21, cumulative = -1.34981e-20
+ExecutionTime = 0.732 s  ClockTime = 1 s
+
+Courant Number mean: 0.0103591 max: 0.10424
+Time = 0.105s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0137484, Final residual = 0.509941, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0144781, Final residual = 0.474391, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.566387, Final residual = 4.42313e-10, No Iterations 81
+time step continuity errors : sum local = 1.01368e-13, global = -1.85288e-21
+DICPCG:  Solving for p, Initial residual = 0.48723, Final residual = 3.83911e-10, No Iterations 81
+time step continuity errors : sum local = 1.02089e-13, global = -5.28568e-22, cumulative = -1.40267e-20
+ExecutionTime = 0.766 s  ClockTime = 1 s
+
+Courant Number mean: 0.0106169 max: 0.105659
+Time = 0.11s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0129973, Final residual = 0.50417, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0136608, Final residual = 0.47346, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.566506, Final residual = 4.4297e-10, No Iterations 81
+time step continuity errors : sum local = 1.02922e-13, global = 4.92338e-21
+DICPCG:  Solving for p, Initial residual = 0.489869, Final residual = 3.86526e-10, No Iterations 81
+time step continuity errors : sum local = 1.03971e-13, global = -7.32551e-21, cumulative = -2.13522e-20
+ExecutionTime = 0.803 s  ClockTime = 1 s
+
+Courant Number mean: 0.010865 max: 0.106964
+Time = 0.115s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0123271, Final residual = 0.498702, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.01293, Final residual = 0.47313, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.569609, Final residual = 4.48273e-10, No Iterations 81
+time step continuity errors : sum local = 1.05471e-13, global = 2.72639e-21
+DICPCG:  Solving for p, Initial residual = 0.493336, Final residual = 3.89791e-10, No Iterations 81
+time step continuity errors : sum local = 1.05848e-13, global = -1.63203e-21, cumulative = -2.29842e-20
+ExecutionTime = 0.837 s  ClockTime = 1 s
+
+Courant Number mean: 0.0111047 max: 0.108167
+Time = 0.12s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0117285, Final residual = 0.49325, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0122793, Final residual = 0.473257, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.572037, Final residual = 9.74177e-10, No Iterations 77
+time step continuity errors : sum local = 2.32381e-13, global = -7.38507e-21
+DICPCG:  Solving for p, Initial residual = 0.496709, Final residual = 3.92438e-10, No Iterations 81
+time step continuity errors : sum local = 1.07487e-13, global = -1.1521e-20, cumulative = -3.45052e-20
+ExecutionTime = 0.871 s  ClockTime = 1 s
+
+Courant Number mean: 0.0113353 max: 0.109279
+Time = 0.125s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0111903, Final residual = 0.487901, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0116947, Final residual = 0.473824, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.575428, Final residual = 4.53555e-10, No Iterations 81
+time step continuity errors : sum local = 1.08943e-13, global = 6.51157e-21
+DICPCG:  Solving for p, Initial residual = 0.50058, Final residual = 3.95592e-10, No Iterations 81
+time step continuity errors : sum local = 1.091e-13, global = 1.00387e-20, cumulative = -2.44666e-20
+ExecutionTime = 0.907 s  ClockTime = 1 s
+
+Courant Number mean: 0.0115588 max: 0.110314
+Time = 0.13s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0107015, Final residual = 0.482662, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0111663, Final residual = 0.474747, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.57759, Final residual = 4.539e-10, No Iterations 81
+time step continuity errors : sum local = 1.10016e-13, global = 5.4263e-21
+DICPCG:  Solving for p, Initial residual = 0.503994, Final residual = 3.97876e-10, No Iterations 81
+time step continuity errors : sum local = 1.10491e-13, global = 1.09486e-20, cumulative = -1.3518e-20
+ExecutionTime = 0.948 s  ClockTime = 1 s
+
+Courant Number mean: 0.0117736 max: 0.111274
+Time = 0.135s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.010257, Final residual = 0.477598, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0106903, Final residual = 0.475936, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.579738, Final residual = 4.55379e-10, No Iterations 81
+time step continuity errors : sum local = 1.11387e-13, global = -4.65868e-21
+DICPCG:  Solving for p, Initial residual = 0.507291, Final residual = 4.00089e-10, No Iterations 81
+time step continuity errors : sum local = 1.11839e-13, global = 3.41129e-21, cumulative = -1.01067e-20
+ExecutionTime = 0.984 s  ClockTime = 1 s
+
+Courant Number mean: 0.0119814 max: 0.112169
+Time = 0.14s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00985042, Final residual = 0.472694, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0102564, Final residual = 0.477345, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.581871, Final residual = 4.56879e-10, No Iterations 81
+time step continuity errors : sum local = 1.12736e-13, global = 4.84397e-21
+DICPCG:  Solving for p, Initial residual = 0.510592, Final residual = 4.02202e-10, No Iterations 81
+time step continuity errors : sum local = 1.13104e-13, global = 1.18312e-20, cumulative = 1.72446e-21
+ExecutionTime = 1.022 s  ClockTime = 1 s
+
+Courant Number mean: 0.0121827 max: 0.113003
+Time = 0.145s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00947863, Final residual = 0.467935, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00986021, Final residual = 0.478935, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.583951, Final residual = 4.58001e-10, No Iterations 81
+time step continuity errors : sum local = 1.13948e-13, global = -2.68933e-20
+DICPCG:  Solving for p, Initial residual = 0.513893, Final residual = 4.04133e-10, No Iterations 81
+time step continuity errors : sum local = 1.14269e-13, global = 6.9417e-21, cumulative = 8.66616e-21
+ExecutionTime = 1.06 s  ClockTime = 1 s
+
+Courant Number mean: 0.0123769 max: 0.113784
+Time = 0.15s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00913872, Final residual = 0.463371, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00949696, Final residual = 0.48067, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.586003, Final residual = 4.58972e-10, No Iterations 81
+time step continuity errors : sum local = 1.15094e-13, global = -2.81109e-20
+DICPCG:  Solving for p, Initial residual = 0.517091, Final residual = 4.05798e-10, No Iterations 81
+time step continuity errors : sum local = 1.15339e-13, global = 2.57749e-21, cumulative = 1.12437e-20
+ExecutionTime = 1.096 s  ClockTime = 1 s
+
+Courant Number mean: 0.0125642 max: 0.114515
+Time = 0.155s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00882251, Final residual = 0.458928, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00916299, Final residual = 0.482493, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.587977, Final residual = 4.5964e-10, No Iterations 81
+time step continuity errors : sum local = 1.16144e-13, global = 1.0535e-20
+DICPCG:  Solving for p, Initial residual = 0.519922, Final residual = 4.07107e-10, No Iterations 81
+time step continuity errors : sum local = 1.1634e-13, global = -4.88698e-21, cumulative = 6.35668e-21
+ExecutionTime = 1.134 s  ClockTime = 1 s
+
+Courant Number mean: 0.0127465 max: 0.115202
+Time = 0.16s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00853085, Final residual = 0.45457, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00885545, Final residual = 0.484387, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.58929, Final residual = 4.5986e-10, No Iterations 81
+time step continuity errors : sum local = 1.17119e-13, global = -1.15673e-20
+DICPCG:  Solving for p, Initial residual = 0.522658, Final residual = 4.08267e-10, No Iterations 81
+time step continuity errors : sum local = 1.17264e-13, global = 1.13919e-20, cumulative = 1.77486e-20
+ExecutionTime = 1.169 s  ClockTime = 1 s
+
+Courant Number mean: 0.0129236 max: 0.115849
+Time = 0.165s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00825822, Final residual = 0.450335, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00857113, Final residual = 0.486317, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.59068, Final residual = 4.59733e-10, No Iterations 81
+time step continuity errors : sum local = 1.17981e-13, global = -2.46963e-20
+DICPCG:  Solving for p, Initial residual = 0.525377, Final residual = 4.09118e-10, No Iterations 81
+time step continuity errors : sum local = 1.18058e-13, global = -4.49407e-21, cumulative = 1.32545e-20
+ExecutionTime = 1.204 s  ClockTime = 1 s
+
+Courant Number mean: 0.0130948 max: 0.116458
+Time = 0.17s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00800283, Final residual = 0.446246, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00830765, Final residual = 0.488285, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.591938, Final residual = 4.58991e-10, No Iterations 81
+time step continuity errors : sum local = 1.18662e-13, global = -3.09696e-21
+DICPCG:  Solving for p, Initial residual = 0.527999, Final residual = 4.09274e-10, No Iterations 81
+time step continuity errors : sum local = 1.18633e-13, global = 3.86955e-21, cumulative = 1.71241e-20
+ExecutionTime = 1.238 s  ClockTime = 1 s
+
+Courant Number mean: 0.0132606 max: 0.117033
+Time = 0.175s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00776371, Final residual = 0.442289, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00806294, Final residual = 0.490298, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.593145, Final residual = 4.55883e-10, No Iterations 81
+time step continuity errors : sum local = 1.18702e-13, global = 2.83491e-20
+DICPCG:  Solving for p, Initial residual = 0.530622, Final residual = 4.06305e-10, No Iterations 81
+time step continuity errors : sum local = 1.18271e-13, global = 4.98955e-21, cumulative = 2.21136e-20
+ExecutionTime = 1.274 s  ClockTime = 1 s
+
+Courant Number mean: 0.0134212 max: 0.117577
+Time = 0.18s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00754047, Final residual = 0.438448, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00783359, Final residual = 0.492329, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.594867, Final residual = 6.02069e-10, No Iterations 79
+time step continuity errors : sum local = 1.57694e-13, global = -2.48816e-21
+DICPCG:  Solving for p, Initial residual = 0.534017, Final residual = 7.00493e-10, No Iterations 78
+time step continuity errors : sum local = 2.04385e-13, global = -6.73242e-21, cumulative = 1.53812e-20
+ExecutionTime = 1.31 s  ClockTime = 1 s
+
+Courant Number mean: 0.0135769 max: 0.118091
+Time = 0.185s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00732761, Final residual = 0.434921, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00761986, Final residual = 0.494183, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.597232, Final residual = 4.47998e-10, No Iterations 81
+time step continuity errors : sum local = 1.17917e-13, global = 6.27334e-21
+DICPCG:  Solving for p, Initial residual = 0.536938, Final residual = 4.06666e-10, No Iterations 81
+time step continuity errors : sum local = 1.18967e-13, global = -1.23283e-20, cumulative = 3.05292e-21
+ExecutionTime = 1.35 s  ClockTime = 1 s
+
+Courant Number mean: 0.0137289 max: 0.118578
+Time = 0.19s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0071277, Final residual = 0.431486, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00741744, Final residual = 0.496101, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.598655, Final residual = 4.55051e-10, No Iterations 81
+time step continuity errors : sum local = 1.2045e-13, global = -2.84815e-20
+DICPCG:  Solving for p, Initial residual = 0.539763, Final residual = 4.12258e-10, No Iterations 81
+time step continuity errors : sum local = 1.20977e-13, global = 8.61757e-21, cumulative = 1.16705e-20
+ExecutionTime = 1.388 s  ClockTime = 1 s
+
+Courant Number mean: 0.0138772 max: 0.11904
+Time = 0.195s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00694002, Final residual = 0.428101, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00723259, Final residual = 0.498054, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.599663, Final residual = 4.56788e-10, No Iterations 81
+time step continuity errors : sum local = 1.2158e-13, global = 3.97047e-21
+DICPCG:  Solving for p, Initial residual = 0.542545, Final residual = 4.13834e-10, No Iterations 81
+time step continuity errors : sum local = 1.21788e-13, global = -1.9533e-20, cumulative = -7.86256e-21
+ExecutionTime = 1.425 s  ClockTime = 1 s
+
+Courant Number mean: 0.0140211 max: 0.11948
+Time = 0.2s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00676641, Final residual = 0.424855, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00705986, Final residual = 0.500015, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.601205, Final residual = 4.56505e-10, No Iterations 81
+time step continuity errors : sum local = 1.22166e-13, global = -1.64113e-21
+DICPCG:  Solving for p, Initial residual = 0.545386, Final residual = 4.14416e-10, No Iterations 81
+time step continuity errors : sum local = 1.22298e-13, global = 5.8978e-21, cumulative = -1.96476e-21
+ExecutionTime = 1.46 s  ClockTime = 1 s
+
+Courant Number mean: 0.014161 max: 0.119898
+Time = 0.205s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.006605, Final residual = 0.421724, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00689801, Final residual = 0.501991, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.602703, Final residual = 4.55587e-10, No Iterations 81
+time step continuity errors : sum local = 1.22569e-13, global = 1.58819e-22
+DICPCG:  Solving for p, Initial residual = 0.548178, Final residual = 4.14469e-10, No Iterations 81
+time step continuity errors : sum local = 1.22646e-13, global = 7.90123e-21, cumulative = 5.93647e-21
+ExecutionTime = 1.495 s  ClockTime = 1 s
+
+Courant Number mean: 0.0142969 max: 0.120297
+Time = 0.21s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00645542, Final residual = 0.418703, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0067462, Final residual = 0.503967, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.604175, Final residual = 4.54073e-10, No Iterations 81
+time step continuity errors : sum local = 1.22802e-13, global = 2.69992e-20
+DICPCG:  Solving for p, Initial residual = 0.550945, Final residual = 4.14025e-10, No Iterations 81
+time step continuity errors : sum local = 1.22831e-13, global = 1.96761e-20, cumulative = 2.56126e-20
+ExecutionTime = 1.534 s  ClockTime = 1 s
+
+Courant Number mean: 0.0144289 max: 0.12068
+Time = 0.215s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00631445, Final residual = 0.415789, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00660334, Final residual = 0.50594, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.605639, Final residual = 4.5202e-10, No Iterations 81
+time step continuity errors : sum local = 1.22874e-13, global = -1.30761e-20
+DICPCG:  Solving for p, Initial residual = 0.553697, Final residual = 4.13039e-10, No Iterations 81
+time step continuity errors : sum local = 1.22839e-13, global = 7.55133e-21, cumulative = 3.31639e-20
+ExecutionTime = 1.577 s  ClockTime = 1 s
+
+Courant Number mean: 0.0145576 max: 0.121047
+Time = 0.22s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00618158, Final residual = 0.41296, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00646901, Final residual = 0.50791, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.60701, Final residual = 4.49316e-10, No Iterations 81
+time step continuity errors : sum local = 1.22749e-13, global = 4.34104e-21
+DICPCG:  Solving for p, Initial residual = 0.556469, Final residual = 4.113e-10, No Iterations 81
+time step continuity errors : sum local = 1.22609e-13, global = 1.38553e-20, cumulative = 4.70192e-20
+ExecutionTime = 1.612 s  ClockTime = 2 s
+
+Courant Number mean: 0.0146828 max: 0.121398
+Time = 0.225s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00605542, Final residual = 0.410211, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00634197, Final residual = 0.50988, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.608651, Final residual = 4.45564e-10, No Iterations 81
+time step continuity errors : sum local = 1.22313e-13, global = 1.11173e-20
+DICPCG:  Solving for p, Initial residual = 0.559421, Final residual = 9.81588e-10, No Iterations 80
+time step continuity errors : sum local = 2.93723e-13, global = 7.50915e-21, cumulative = 5.45284e-20
+ExecutionTime = 1.646 s  ClockTime = 2 s
+
+Courant Number mean: 0.0148048 max: 0.121734
+Time = 0.23s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00593637, Final residual = 0.407546, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00622149, Final residual = 0.511849, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.610321, Final residual = 4.40424e-10, No Iterations 81
+time step continuity errors : sum local = 1.21473e-13, global = 2.38757e-20
+DICPCG:  Solving for p, Initial residual = 0.562356, Final residual = 9.42916e-10, No Iterations 80
+time step continuity errors : sum local = 2.82773e-13, global = 4.93413e-21, cumulative = 5.94625e-20
+ExecutionTime = 1.682 s  ClockTime = 2 s
+
+Courant Number mean: 0.0149236 max: 0.122056
+Time = 0.235s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00582286, Final residual = 0.404967, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00610752, Final residual = 0.513808, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.612065, Final residual = 9.79536e-10, No Iterations 80
+time step continuity errors : sum local = 2.71883e-13, global = -1.24937e-20
+DICPCG:  Solving for p, Initial residual = 0.565225, Final residual = 8.93614e-10, No Iterations 80
+time step continuity errors : sum local = 2.68586e-13, global = -1.52003e-20, cumulative = 4.42622e-20
+ExecutionTime = 1.718 s  ClockTime = 2 s
+
+Courant Number mean: 0.0150399 max: 0.122365
+Time = 0.24s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00571466, Final residual = 0.402496, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00599753, Final residual = 0.515757, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.613538, Final residual = 9.3299e-10, No Iterations 80
+time step continuity errors : sum local = 2.60162e-13, global = -2.82168e-20
+DICPCG:  Solving for p, Initial residual = 0.568084, Final residual = 8.36198e-10, No Iterations 80
+time step continuity errors : sum local = 2.51904e-13, global = 1.47172e-20, cumulative = 5.89794e-20
+ExecutionTime = 1.752 s  ClockTime = 2 s
+
+Courant Number mean: 0.0151535 max: 0.122661
+Time = 0.245s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00561156, Final residual = 0.400059, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00589591, Final residual = 0.517695, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.615006, Final residual = 8.47899e-10, No Iterations 80
+time step continuity errors : sum local = 2.3757e-13, global = -1.11702e-20
+DICPCG:  Solving for p, Initial residual = 0.570898, Final residual = 7.59944e-10, No Iterations 80
+time step continuity errors : sum local = 2.29456e-13, global = -2.64036e-21, cumulative = 5.63391e-20
+ExecutionTime = 1.787 s  ClockTime = 2 s
+
+Courant Number mean: 0.0152642 max: 0.122946
+Time = 0.25s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00551354, Final residual = 0.39772, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0057976, Final residual = 0.519625, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.616507, Final residual = 7.54628e-10, No Iterations 80
+time step continuity errors : sum local = 2.12453e-13, global = -9.52912e-22
+DICPCG:  Solving for p, Initial residual = 0.573693, Final residual = 9.68032e-10, No Iterations 79
+time step continuity errors : sum local = 2.94287e-13, global = 6.56781e-21, cumulative = 6.29069e-20
+ExecutionTime = 1.838 s  ClockTime = 2 s
+
+Courant Number mean: 0.0153721 max: 0.12322
+Time = 0.255s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00541984, Final residual = 0.395458, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00570394, Final residual = 0.521546, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.617962, Final residual = 9.56059e-10, No Iterations 79
+time step continuity errors : sum local = 2.71578e-13, global = 4.76456e-21
+DICPCG:  Solving for p, Initial residual = 0.576453, Final residual = 8.49755e-10, No Iterations 79
+time step continuity errors : sum local = 2.58792e-13, global = 1.15855e-20, cumulative = 7.44924e-20
+ExecutionTime = 1.873 s  ClockTime = 2 s
+
+Courant Number mean: 0.0154776 max: 0.123484
+Time = 0.26s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00532999, Final residual = 0.393272, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00561442, Final residual = 0.523455, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.619514, Final residual = 8.39218e-10, No Iterations 79
+time step continuity errors : sum local = 2.39292e-13, global = -5.71747e-21
+DICPCG:  Solving for p, Initial residual = 0.57928, Final residual = 7.45655e-10, No Iterations 79
+time step continuity errors : sum local = 2.27358e-13, global = 1.78952e-20, cumulative = 9.23876e-20
+ExecutionTime = 1.907 s  ClockTime = 2 s
+
+Courant Number mean: 0.0155814 max: 0.123737
+Time = 0.265s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00524377, Final residual = 0.391148, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00552977, Final residual = 0.525349, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.620978, Final residual = 7.43305e-10, No Iterations 79
+time step continuity errors : sum local = 2.1261e-13, global = -1.58819e-22
+DICPCG:  Solving for p, Initial residual = 0.582025, Final residual = 6.71911e-10, No Iterations 79
+time step continuity errors : sum local = 2.04978e-13, global = -3.81405e-20, cumulative = 5.42471e-20
+ExecutionTime = 1.94 s  ClockTime = 2 s
+
+Courant Number mean: 0.0156845 max: 0.123982
+Time = 0.27s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00516107, Final residual = 0.38907, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00544782, Final residual = 0.527235, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.622432, Final residual = 6.90107e-10, No Iterations 79
+time step continuity errors : sum local = 1.97852e-13, global = 2.06464e-20
+DICPCG:  Solving for p, Initial residual = 0.584782, Final residual = 6.38252e-10, No Iterations 79
+time step continuity errors : sum local = 1.94645e-13, global = -2.13264e-20, cumulative = 3.29208e-20
+ExecutionTime = 1.975 s  ClockTime = 2 s
+
+Courant Number mean: 0.0157863 max: 0.124217
+Time = 0.275s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00508098, Final residual = 0.387012, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00537007, Final residual = 0.529109, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.623877, Final residual = 6.85831e-10, No Iterations 79
+time step continuity errors : sum local = 1.96956e-13, global = 1.43466e-20
+DICPCG:  Solving for p, Initial residual = 0.587514, Final residual = 6.5323e-10, No Iterations 79
+time step continuity errors : sum local = 1.99056e-13, global = -1.7767e-20, cumulative = 1.51537e-20
+ExecutionTime = 2.012 s  ClockTime = 2 s
+
+Courant Number mean: 0.0158863 max: 0.124445
+Time = 0.28s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00500238, Final residual = 0.384991, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00529563, Final residual = 0.530979, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.625636, Final residual = 7.28324e-10, No Iterations 79
+time step continuity errors : sum local = 2.09367e-13, global = 3.97047e-21
+DICPCG:  Solving for p, Initial residual = 0.590821, Final residual = 7.12702e-10, No Iterations 79
+time step continuity errors : sum local = 2.168e-13, global = -1.74337e-20, cumulative = -2.27992e-21
+ExecutionTime = 2.046 s  ClockTime = 2 s
+
+Courant Number mean: 0.0159846 max: 0.124664
+Time = 0.285s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00492493, Final residual = 0.383145, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00522443, Final residual = 0.532744, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.627244, Final residual = 8.1341e-10, No Iterations 79
+time step continuity errors : sum local = 2.3423e-13, global = 5.3469e-21
+DICPCG:  Solving for p, Initial residual = 0.593247, Final residual = 8.01454e-10, No Iterations 79
+time step continuity errors : sum local = 2.43923e-13, global = -7.63157e-21, cumulative = -9.91148e-21
+ExecutionTime = 2.082 s  ClockTime = 2 s
+
+Courant Number mean: 0.0160811 max: 0.124875
+Time = 0.29s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00485215, Final residual = 0.3812, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00515524, Final residual = 0.534641, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.628678, Final residual = 9.23783e-10, No Iterations 79
+time step continuity errors : sum local = 2.66781e-13, global = 1.00056e-20
+DICPCG:  Solving for p, Initial residual = 0.59615, Final residual = 9.18897e-10, No Iterations 79
+time step continuity errors : sum local = 2.79935e-13, global = 1.51424e-20, cumulative = 5.23088e-21
+ExecutionTime = 2.116 s  ClockTime = 2 s
+
+Courant Number mean: 0.0161759 max: 0.125079
+Time = 0.295s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0047806, Final residual = 0.379374, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0050896, Final residual = 0.536472, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.630204, Final residual = 6.91161e-10, No Iterations 80
+time step continuity errors : sum local = 2.00306e-13, global = -1.45054e-20
+DICPCG:  Solving for p, Initial residual = 0.598748, Final residual = 6.88382e-10, No Iterations 80
+time step continuity errors : sum local = 2.09991e-13, global = -1.0171e-20, cumulative = -4.94013e-21
+ExecutionTime = 2.152 s  ClockTime = 2 s
+
+Courant Number mean: 0.0162692 max: 0.125277
+Time = 0.3s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00471234, Final residual = 0.377546, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00502598, Final residual = 0.538333, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.631566, Final residual = 7.74483e-10, No Iterations 80
+time step continuity errors : sum local = 2.25208e-13, global = -1.16996e-20
+DICPCG:  Solving for p, Initial residual = 0.601445, Final residual = 7.65471e-10, No Iterations 80
+time step continuity errors : sum local = 2.33742e-13, global = -1.25136e-20, cumulative = -1.74537e-20
+ExecutionTime = 2.187 s  ClockTime = 2 s
+
+Courant Number mean: 0.0163606 max: 0.125468
+Time = 0.305s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00464656, Final residual = 0.375766, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00496612, Final residual = 0.540169, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.632953, Final residual = 8.4434e-10, No Iterations 80
+time step continuity errors : sum local = 2.46296e-13, global = 2.77403e-20
+DICPCG:  Solving for p, Initial residual = 0.604065, Final residual = 8.28276e-10, No Iterations 80
+time step continuity errors : sum local = 2.53169e-13, global = 1.11525e-20, cumulative = -6.30126e-21
+ExecutionTime = 2.222 s  ClockTime = 2 s
+
+Courant Number mean: 0.0164504 max: 0.125652
+Time = 0.31s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00458278, Final residual = 0.374007, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00490816, Final residual = 0.542001, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.634334, Final residual = 9.00555e-10, No Iterations 80
+time step continuity errors : sum local = 2.63515e-13, global = -2.44581e-20
+DICPCG:  Solving for p, Initial residual = 0.606656, Final residual = 8.78937e-10, No Iterations 80
+time step continuity errors : sum local = 2.68902e-13, global = 3.88775e-23, cumulative = -6.26238e-21
+ExecutionTime = 2.256 s  ClockTime = 2 s
+
+Courant Number mean: 0.0165387 max: 0.125831
+Time = 0.315s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00452117, Final residual = 0.372281, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00485216, Final residual = 0.543824, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.635711, Final residual = 9.43671e-10, No Iterations 80
+time step continuity errors : sum local = 2.76962e-13, global = 8.31151e-21
+DICPCG:  Solving for p, Initial residual = 0.609251, Final residual = 9.1919e-10, No Iterations 80
+time step continuity errors : sum local = 2.81452e-13, global = 8.23831e-21, cumulative = 1.97593e-21
+ExecutionTime = 2.289 s  ClockTime = 2 s
+
+Courant Number mean: 0.0166256 max: 0.126004
+Time = 0.32s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0044617, Final residual = 0.370599, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00479899, Final residual = 0.545624, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.637019, Final residual = 9.77911e-10, No Iterations 80
+time step continuity errors : sum local = 2.8785e-13, global = -1.12232e-20
+DICPCG:  Solving for p, Initial residual = 0.611816, Final residual = 9.51168e-10, No Iterations 80
+time step continuity errors : sum local = 2.91477e-13, global = 2.62237e-20, cumulative = 2.81996e-20
+ExecutionTime = 2.324 s  ClockTime = 2 s
+
+Courant Number mean: 0.0167106 max: 0.126173
+Time = 0.325s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00440434, Final residual = 0.368962, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00474757, Final residual = 0.547406, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.638334, Final residual = 4.43058e-10, No Iterations 81
+time step continuity errors : sum local = 1.30934e-13, global = -6.45863e-21
+DICPCG:  Solving for p, Initial residual = 0.614365, Final residual = 9.77037e-10, No Iterations 80
+time step continuity errors : sum local = 2.99638e-13, global = -2.03722e-20, cumulative = 7.8274e-21
+ExecutionTime = 2.363 s  ClockTime = 2 s
+
+Courant Number mean: 0.016794 max: 0.126335
+Time = 0.33s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00434877, Final residual = 0.367366, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00469769, Final residual = 0.54917, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.639627, Final residual = 4.47398e-10, No Iterations 81
+time step continuity errors : sum local = 1.326e-13, global = -7.41154e-22
+DICPCG:  Solving for p, Initial residual = 0.616892, Final residual = 9.9776e-10, No Iterations 80
+time step continuity errors : sum local = 3.06225e-13, global = 2.97752e-20, cumulative = 3.76026e-20
+ExecutionTime = 2.399 s  ClockTime = 2 s
+
+Courant Number mean: 0.0168759 max: 0.126496
+Time = 0.335s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00429482, Final residual = 0.365796, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00464971, Final residual = 0.550918, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.640913, Final residual = 4.50914e-10, No Iterations 81
+time step continuity errors : sum local = 1.3402e-13, global = 8.04681e-21
+DICPCG:  Solving for p, Initial residual = 0.619393, Final residual = 4.3688e-10, No Iterations 81
+time step continuity errors : sum local = 1.34344e-13, global = 3.5089e-21, cumulative = 4.11115e-20
+ExecutionTime = 2.435 s  ClockTime = 2 s
+
+Courant Number mean: 0.0169563 max: 0.126652
+Time = 0.34s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00424265, Final residual = 0.364261, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00460358, Final residual = 0.55265, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.642297, Final residual = 4.53889e-10, No Iterations 81
+time step continuity errors : sum local = 1.35276e-13, global = -3.97047e-21
+DICPCG:  Solving for p, Initial residual = 0.62187, Final residual = 4.40367e-10, No Iterations 81
+time step continuity errors : sum local = 1.35519e-13, global = 1.66272e-20, cumulative = 5.77387e-20
+ExecutionTime = 2.471 s  ClockTime = 2 s
+
+Courant Number mean: 0.0170357 max: 0.126803
+Time = 0.345s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0041931, Final residual = 0.362775, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00455873, Final residual = 0.55436, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.643435, Final residual = 4.56031e-10, No Iterations 81
+time step continuity errors : sum local = 1.36287e-13, global = -1.38702e-20
+DICPCG:  Solving for p, Initial residual = 0.62433, Final residual = 4.43368e-10, No Iterations 81
+time step continuity errors : sum local = 1.36537e-13, global = 2.77685e-20, cumulative = 8.55071e-20
+ExecutionTime = 2.506 s  ClockTime = 2 s
+
+Courant Number mean: 0.0171136 max: 0.12695
+Time = 0.35s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00414613, Final residual = 0.361311, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00451716, Final residual = 0.556049, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.644595, Final residual = 4.58147e-10, No Iterations 81
+time step continuity errors : sum local = 1.37281e-13, global = 3.03873e-20
+DICPCG:  Solving for p, Initial residual = 0.626732, Final residual = 4.46092e-10, No Iterations 81
+time step continuity errors : sum local = 1.37471e-13, global = -5.57933e-21, cumulative = 7.99278e-20
+ExecutionTime = 2.542 s  ClockTime = 2 s
+
+Courant Number mean: 0.01719 max: 0.127092
+Time = 0.355s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00410086, Final residual = 0.359881, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00447612, Final residual = 0.557722, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.645537, Final residual = 4.59615e-10, No Iterations 81
+time step continuity errors : sum local = 1.3814e-13, global = 6.08805e-21
+DICPCG:  Solving for p, Initial residual = 0.628904, Final residual = 4.48395e-10, No Iterations 81
+time step continuity errors : sum local = 1.38325e-13, global = -7.34206e-21, cumulative = 7.25857e-20
+ExecutionTime = 2.58 s  ClockTime = 2 s
+
+Courant Number mean: 0.0172651 max: 0.127231
+Time = 0.36s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00405706, Final residual = 0.358452, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00443808, Final residual = 0.559367, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.64683, Final residual = 4.61531e-10, No Iterations 81
+time step continuity errors : sum local = 1.39037e-13, global = -3.44107e-21
+DICPCG:  Solving for p, Initial residual = 0.631444, Final residual = 4.50828e-10, No Iterations 81
+time step continuity errors : sum local = 1.39113e-13, global = -3.44703e-20, cumulative = 3.81154e-20
+ExecutionTime = 2.617 s  ClockTime = 3 s
+
+Courant Number mean: 0.017339 max: 0.127366
+Time = 0.365s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00401531, Final residual = 0.357101, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00439741, Final residual = 0.561002, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.648174, Final residual = 4.63057e-10, No Iterations 81
+time step continuity errors : sum local = 1.39819e-13, global = -1.20702e-20
+DICPCG:  Solving for p, Initial residual = 0.633917, Final residual = 4.53063e-10, No Iterations 81
+time step continuity errors : sum local = 1.3986e-13, global = -8.40085e-21, cumulative = 2.97146e-20
+ExecutionTime = 2.654 s  ClockTime = 3 s
+
+Courant Number mean: 0.0174115 max: 0.127496
+Time = 0.37s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00397489, Final residual = 0.355805, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00435763, Final residual = 0.5626, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.64934, Final residual = 4.64199e-10, No Iterations 81
+time step continuity errors : sum local = 1.40524e-13, global = -2.43522e-21
+DICPCG:  Solving for p, Initial residual = 0.636256, Final residual = 4.55081e-10, No Iterations 81
+time step continuity errors : sum local = 1.40577e-13, global = 9.39181e-21, cumulative = 3.91064e-20
+ExecutionTime = 2.688 s  ClockTime = 3 s
+
+Courant Number mean: 0.0174828 max: 0.127624
+Time = 0.375s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00393525, Final residual = 0.354487, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00432282, Final residual = 0.564158, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.650472, Final residual = 4.65292e-10, No Iterations 81
+time step continuity errors : sum local = 1.41194e-13, global = 6.51157e-21
+DICPCG:  Solving for p, Initial residual = 0.638577, Final residual = 4.56958e-10, No Iterations 81
+time step continuity errors : sum local = 1.41229e-13, global = 3.81314e-20, cumulative = 7.72378e-20
+ExecutionTime = 2.723 s  ClockTime = 3 s
+
+Courant Number mean: 0.0175529 max: 0.127747
+Time = 0.38s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00389654, Final residual = 0.353195, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00428937, Final residual = 0.565688, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.651778, Final residual = 4.66408e-10, No Iterations 81
+time step continuity errors : sum local = 1.41862e-13, global = 8.73503e-21
+DICPCG:  Solving for p, Initial residual = 0.640882, Final residual = 4.58802e-10, No Iterations 81
+time step continuity errors : sum local = 1.41865e-13, global = 9.33391e-21, cumulative = 8.65717e-20
+ExecutionTime = 2.758 s  ClockTime = 3 s
+
+Courant Number mean: 0.0176221 max: 0.127868
+Time = 0.385s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00385887, Final residual = 0.351942, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00425593, Final residual = 0.56719, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.652744, Final residual = 4.67204e-10, No Iterations 81
+time step continuity errors : sum local = 1.42434e-13, global = -5.45277e-21
+DICPCG:  Solving for p, Initial residual = 0.643121, Final residual = 4.60497e-10, No Iterations 81
+time step continuity errors : sum local = 1.42458e-13, global = -4.48249e-21, cumulative = 8.20892e-20
+ExecutionTime = 2.792 s  ClockTime = 3 s
+
+Courant Number mean: 0.0176902 max: 0.127985
+Time = 0.39s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00382285, Final residual = 0.350696, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00422518, Final residual = 0.568679, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.653736, Final residual = 4.68143e-10, No Iterations 81
+time step continuity errors : sum local = 1.43044e-13, global = 3.65283e-21
+DICPCG:  Solving for p, Initial residual = 0.645362, Final residual = 4.62153e-10, No Iterations 81
+time step continuity errors : sum local = 1.43029e-13, global = -5.58926e-21, cumulative = 7.64999e-20
+ExecutionTime = 2.828 s  ClockTime = 3 s
+
+Courant Number mean: 0.017757 max: 0.128099
+Time = 0.395s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00378762, Final residual = 0.349486, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00419404, Final residual = 0.570148, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.654799, Final residual = 4.68907e-10, No Iterations 81
+time step continuity errors : sum local = 1.43592e-13, global = 2.96462e-20
+DICPCG:  Solving for p, Initial residual = 0.647575, Final residual = 4.63714e-10, No Iterations 81
+time step continuity errors : sum local = 1.4357e-13, global = -9.05101e-21, cumulative = 6.74489e-20
+ExecutionTime = 2.867 s  ClockTime = 3 s
+
+Courant Number mean: 0.0178226 max: 0.12821
+Time = 0.4s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00375318, Final residual = 0.348304, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00416401, Final residual = 0.5716, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.655848, Final residual = 4.69594e-10, No Iterations 81
+time step continuity errors : sum local = 1.44117e-13, global = 8.25857e-21
+DICPCG:  Solving for p, Initial residual = 0.649776, Final residual = 4.652e-10, No Iterations 81
+time step continuity errors : sum local = 1.44086e-13, global = -3.54033e-21, cumulative = 6.39086e-20
+ExecutionTime = 2.901 s  ClockTime = 3 s
+
+Courant Number mean: 0.0178871 max: 0.128318
+Time = 0.405s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00371959, Final residual = 0.347148, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00413481, Final residual = 0.573034, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.656887, Final residual = 4.70227e-10, No Iterations 81
+time step continuity errors : sum local = 1.4462e-13, global = 8.57621e-21
+DICPCG:  Solving for p, Initial residual = 0.65196, Final residual = 4.66624e-10, No Iterations 81
+time step continuity errors : sum local = 1.44581e-13, global = -1.94387e-20, cumulative = 4.44699e-20
+ExecutionTime = 2.937 s  ClockTime = 3 s
+
+Courant Number mean: 0.0179503 max: 0.128424
+Time = 0.41s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00368735, Final residual = 0.346016, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00410653, Final residual = 0.574453, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.657916, Final residual = 4.70751e-10, No Iterations 81
+time step continuity errors : sum local = 1.45091e-13, global = -1.95876e-21
+DICPCG:  Solving for p, Initial residual = 0.654119, Final residual = 4.67933e-10, No Iterations 81
+time step continuity errors : sum local = 1.45039e-13, global = -4.50813e-21, cumulative = 3.99617e-20
+ExecutionTime = 2.971 s  ClockTime = 3 s
+
+Courant Number mean: 0.0180125 max: 0.128527
+Time = 0.415s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.003656, Final residual = 0.344906, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0040792, Final residual = 0.575854, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.658913, Final residual = 4.71178e-10, No Iterations 81
+time step continuity errors : sum local = 1.45522e-13, global = 7.14684e-21
+DICPCG:  Solving for p, Initial residual = 0.656269, Final residual = 4.69132e-10, No Iterations 81
+time step continuity errors : sum local = 1.45458e-13, global = 4.35246e-20, cumulative = 8.34863e-20
+ExecutionTime = 3.005 s  ClockTime = 3 s
+
+Courant Number mean: 0.0180735 max: 0.128627
+Time = 0.42s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00362535, Final residual = 0.343812, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00405234, Final residual = 0.577243, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.659923, Final residual = 4.71457e-10, No Iterations 81
+time step continuity errors : sum local = 1.45904e-13, global = -3.25049e-20
+DICPCG:  Solving for p, Initial residual = 0.658406, Final residual = 4.70193e-10, No Iterations 81
+time step continuity errors : sum local = 1.45832e-13, global = -1.23564e-20, cumulative = 7.11299e-20
+ExecutionTime = 3.04 s  ClockTime = 3 s
+
+Courant Number mean: 0.0181335 max: 0.128724
+Time = 0.425s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00359549, Final residual = 0.342738, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00402611, Final residual = 0.578618, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.660864, Final residual = 4.71545e-10, No Iterations 81
+time step continuity errors : sum local = 1.46238e-13, global = 7.78212e-21
+DICPCG:  Solving for p, Initial residual = 0.660464, Final residual = 4.71054e-10, No Iterations 81
+time step continuity errors : sum local = 1.46156e-13, global = 6.08226e-21, cumulative = 7.72121e-20
+ExecutionTime = 3.075 s  ClockTime = 3 s
+
+Courant Number mean: 0.0181924 max: 0.128819
+Time = 0.43s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00356642, Final residual = 0.341686, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00400079, Final residual = 0.57998, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.661787, Final residual = 4.71423e-10, No Iterations 81
+time step continuity errors : sum local = 1.46499e-13, global = 2.34522e-20
+DICPCG:  Solving for p, Initial residual = 0.6625, Final residual = 4.71706e-10, No Iterations 81
+time step continuity errors : sum local = 1.46413e-13, global = 1.92601e-20, cumulative = 9.64722e-20
+ExecutionTime = 3.11 s  ClockTime = 3 s
+
+Courant Number mean: 0.0182503 max: 0.128912
+Time = 0.435s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00353825, Final residual = 0.340656, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00397607, Final residual = 0.581328, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.662703, Final residual = 4.71051e-10, No Iterations 81
+time step continuity errors : sum local = 1.46678e-13, global = -4.2881e-21
+DICPCG:  Solving for p, Initial residual = 0.663728, Final residual = 4.7153e-10, No Iterations 81
+time step continuity errors : sum local = 1.46584e-13, global = 2.08574e-20, cumulative = 1.1733e-19
+ExecutionTime = 3.147 s  ClockTime = 3 s
+
+Courant Number mean: 0.0183073 max: 0.129003
+Time = 0.44s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00351089, Final residual = 0.33965, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.003952, Final residual = 0.582663, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.66361, Final residual = 4.70338e-10, No Iterations 81
+time step continuity errors : sum local = 1.46743e-13, global = -1.81583e-20
+DICPCG:  Solving for p, Initial residual = 0.663498, Final residual = 4.69969e-10, No Iterations 81
+time step continuity errors : sum local = 1.46638e-13, global = -8.41574e-21, cumulative = 1.08914e-19
+ExecutionTime = 3.181 s  ClockTime = 3 s
+
+Courant Number mean: 0.0183634 max: 0.129091
+Time = 0.445s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00348442, Final residual = 0.338667, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00392871, Final residual = 0.583979, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.664585, Final residual = 4.69018e-10, No Iterations 81
+time step continuity errors : sum local = 1.4662e-13, global = -1.88994e-20
+DICPCG:  Solving for p, Initial residual = 0.663246, Final residual = 4.67811e-10, No Iterations 81
+time step continuity errors : sum local = 1.46499e-13, global = 5.63145e-21, cumulative = 1.14545e-19
+ExecutionTime = 3.215 s  ClockTime = 3 s
+
+Courant Number mean: 0.0184188 max: 0.129178
+Time = 0.45s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00345855, Final residual = 0.337708, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00390534, Final residual = 0.585286, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.665314, Final residual = 4.66818e-10, No Iterations 81
+time step continuity errors : sum local = 1.46209e-13, global = 1.90053e-20
+DICPCG:  Solving for p, Initial residual = 0.663004, Final residual = 4.64785e-10, No Iterations 81
+time step continuity errors : sum local = 1.4607e-13, global = 3.13435e-20, cumulative = 1.45889e-19
+ExecutionTime = 3.249 s  ClockTime = 3 s
+
+Courant Number mean: 0.0184735 max: 0.129262
+Time = 0.455s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00343342, Final residual = 0.336765, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00388344, Final residual = 0.586581, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.666158, Final residual = 9.80456e-10, No Iterations 80
+time step continuity errors : sum local = 3.07544e-13, global = 1.1382e-20
+DICPCG:  Solving for p, Initial residual = 0.662748, Final residual = 9.73266e-10, No Iterations 80
+time step continuity errors : sum local = 3.06853e-13, global = 1.48355e-20, cumulative = 1.60724e-19
+ExecutionTime = 3.285 s  ClockTime = 3 s
+
+Courant Number mean: 0.0185273 max: 0.129344
+Time = 0.46s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00340891, Final residual = 0.335837, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00386233, Final residual = 0.587865, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.667008, Final residual = 9.35979e-10, No Iterations 80
+time step continuity errors : sum local = 2.94254e-13, global = 1.73112e-20
+DICPCG:  Solving for p, Initial residual = 0.662485, Final residual = 9.27002e-10, No Iterations 80
+time step continuity errors : sum local = 2.93406e-13, global = -4.39481e-21, cumulative = 1.56329e-19
+ExecutionTime = 3.32 s  ClockTime = 3 s
+
+Courant Number mean: 0.0185802 max: 0.129425
+Time = 0.465s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0033849, Final residual = 0.334932, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00384135, Final residual = 0.589137, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.667818, Final residual = 8.6689e-10, No Iterations 80
+time step continuity errors : sum local = 2.73182e-13, global = -2.37169e-20
+DICPCG:  Solving for p, Initial residual = 0.662219, Final residual = 8.55867e-10, No Iterations 80
+time step continuity errors : sum local = 2.71975e-13, global = 1.40654e-20, cumulative = 1.70395e-19
+ExecutionTime = 3.355 s  ClockTime = 3 s
+
+Courant Number mean: 0.0186321 max: 0.129503
+Time = 0.47s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00336146, Final residual = 0.334046, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00382087, Final residual = 0.590395, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.668627, Final residual = 7.54868e-10, No Iterations 80
+time step continuity errors : sum local = 2.38506e-13, global = 3.44107e-21
+DICPCG:  Solving for p, Initial residual = 0.661962, Final residual = 7.41641e-10, No Iterations 80
+time step continuity errors : sum local = 2.36676e-13, global = 1.08121e-20, cumulative = 1.81207e-19
+ExecutionTime = 3.395 s  ClockTime = 3 s
+
+Courant Number mean: 0.0186832 max: 0.12958
+Time = 0.475s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00333856, Final residual = 0.333179, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00380099, Final residual = 0.59164, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.6694, Final residual = 7.83592e-10, No Iterations 79
+time step continuity errors : sum local = 2.49244e-13, global = -1.74701e-21
+DICPCG:  Solving for p, Initial residual = 0.661677, Final residual = 7.6389e-10, No Iterations 79
+time step continuity errors : sum local = 2.45791e-13, global = -2.65525e-21, cumulative = 1.78552e-19
+ExecutionTime = 3.433 s  ClockTime = 3 s
+
+Courant Number mean: 0.0187335 max: 0.129655
+Time = 0.48s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0033162, Final residual = 0.332331, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00378193, Final residual = 0.592869, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.670133, Final residual = 9.55074e-10, No Iterations 78
+time step continuity errors : sum local = 3.03791e-13, global = -1.37113e-20
+DICPCG:  Solving for p, Initial residual = 0.661388, Final residual = 9.34881e-10, No Iterations 78
+time step continuity errors : sum local = 3.01241e-13, global = 1.78299e-20, cumulative = 1.96382e-19
+ExecutionTime = 3.471 s  ClockTime = 3 s
+
+Courant Number mean: 0.0187829 max: 0.129728
+Time = 0.485s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00329435, Final residual = 0.331499, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00376327, Final residual = 0.594089, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.67086, Final residual = 8.57296e-10, No Iterations 78
+time step continuity errors : sum local = 2.72461e-13, global = 1.11173e-20
+DICPCG:  Solving for p, Initial residual = 0.661105, Final residual = 8.439e-10, No Iterations 78
+time step continuity errors : sum local = 2.72089e-13, global = 7.04758e-22, cumulative = 1.97086e-19
+ExecutionTime = 3.506 s  ClockTime = 3 s
+
+Courant Number mean: 0.0188315 max: 0.1298
+Time = 0.49s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00327305, Final residual = 0.330685, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00374491, Final residual = 0.595297, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.671583, Final residual = 9.39505e-10, No Iterations 78
+time step continuity errors : sum local = 2.98784e-13, global = 9.3703e-21
+DICPCG:  Solving for p, Initial residual = 0.660821, Final residual = 9.30398e-10, No Iterations 78
+time step continuity errors : sum local = 3.0071e-13, global = -9.2942e-21, cumulative = 1.87792e-19
+ExecutionTime = 3.545 s  ClockTime = 3 s
+
+Courant Number mean: 0.0188794 max: 0.12987
+Time = 0.495s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00325239, Final residual = 0.329887, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.00372713, Final residual = 0.596494, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.672292, Final residual = 7.66843e-10, No Iterations 79
+time step continuity errors : sum local = 2.45188e-13, global = 1.11173e-21
+DICPCG:  Solving for p, Initial residual = 0.660539, Final residual = 7.65027e-10, No Iterations 79
+time step continuity errors : sum local = 2.48943e-13, global = 5.8399e-22, cumulative = 1.88376e-19
+ExecutionTime = 3.58 s  ClockTime = 3 s
+
+Courant Number mean: 0.0189264 max: 0.129938
+Time = 0.5s
+
+smoothSolver:  Solving for Ux, Initial residual = 0.00323209, Final residual = 0.329106, No Iterations 1000
+smoothSolver:  Solving for Uy, Initial residual = 0.0037099, Final residual = 0.597679, No Iterations 1000
+DICPCG:  Solving for p, Initial residual = 0.672989, Final residual = 7.27159e-10, No Iterations 80
+time step continuity errors : sum local = 2.32667e-13, global = -3.54695e-21
+DICPCG:  Solving for p, Initial residual = 0.660259, Final residual = 7.18825e-10, No Iterations 80
+time step continuity errors : sum local = 2.34408e-13, global = 1.08443e-20, cumulative = 1.9922e-19
+ExecutionTime = 3.626 s  ClockTime = 4 s
+
+End
+

@@ -1,0 +1,43 @@
+/*---------------------------------------------------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+/*   Windows 32 and 64 bit porting by blueCAPE: http://www.bluecape.com.pt   *\
+|  Based on Windows porting (2.0.x v4) by Symscape: http://www.symscape.com   |
+\*---------------------------------------------------------------------------*/
+Build  : 12-8e8552546d20
+Exec   : foamToVTK -time 0.01
+Date   : Dec 20 2026
+Time   : 04:23:59
+Host   : "WIN-20260923RFE"
+PID    : 33156
+I/O    : uncollated
+Case   : D:/_c_offload/default-workspace/fvmcfd/cases/cavity_re100
+nProcs : 1
+SigFpe : Enabling floating point exception trapping (FOAM_SIGFPE).
+fileModificationChecking : Monitoring run-time modified files using timeStampMaster (fileModificationSkew 10)
+allowSystemOperations : Allowing user-supplied system call operations
+
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+Create time
+
+Create mesh for time = 0.01
+
+Time: 0.01
+    volScalarFields            : p
+    volVectorFields            : U
+
+    Internal  : "D:/_c_offload/default-workspace/fvmcfd/cases/cavity_re100/VTK/cavity_re100_0.vtk"
+    Original cells:1024 points:2178   Additional cells:0  additional points:0
+
+Combining patches:
+    patch 0 movingWall
+    patch 1 fixedWalls
+    discarding empty/nonConformal/processor patch 2 frontAndBack
+    Patch     : "D:/_c_offload/default-workspace/fvmcfd/cases/cavity_re100/VTK/movingWall/movingWall_0.vtk"
+    Patch     : "D:/_c_offload/default-workspace/fvmcfd/cases/cavity_re100/VTK/fixedWalls/fixedWalls_0.vtk"
+End
+

@@ -1,0 +1,2269 @@
+// fvmcfd - transient incompressible PIMPLE/PISO solver driver (host side)
+#include "fvmcfd/solver.hpp"
+
+#include "fvmcfd/agmg.hpp"
+#include "fvmcfd/kernels.hpp"
+#include "fvmcfd/ldu.hpp"
+#include "fvmcfd/mesh_geom.hpp"
+
+#include "../third_party/nlohmann/json.hpp"
+
+#include <hip/hip_runtime.h>
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace fvmcfd {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+constexpr double kPi = 3.14159265358979323846;
+
+inline double nowSec()
+{
+    return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+}
+
+void hipCheck(hipError_t e, const char* what)
+{
+    if (e != hipSuccess) {
+        throw std::runtime_error(std::string("HIP error (") + what + "): " + hipGetErrorString(e));
+    }
+}
+
+template <class T>
+struct DBuf {
+    T* p = nullptr;
+    size_t n = 0;
+
+    DBuf() = default;
+    ~DBuf() { if (p) hipFree(p); }
+    DBuf(const DBuf&) = delete;
+    DBuf& operator=(const DBuf&) = delete;
+    DBuf(DBuf&& o) noexcept : p(o.p), n(o.n) { o.p = nullptr; o.n = 0; }
+    DBuf& operator=(DBuf&& o) noexcept
+    {
+        if (this != &o) {
+            if (p) hipFree(p);
+            p = o.p; n = o.n; o.p = nullptr; o.n = 0;
+        }
+        return *this;
+    }
+
+    void alloc(size_t m, bool zero = false)
+    {
+        release();
+        n = m;
+        if (m) {
+            hipCheck(hipMalloc(reinterpret_cast<void**>(&p), m * sizeof(T)), "hipMalloc");
+            if (zero) hipCheck(hipMemset(p, 0, m * sizeof(T)), "hipMemset");
+        }
+    }
+    void release()
+    {
+        if (p) { hipFree(p); p = nullptr; }
+        n = 0;
+    }
+    void up(const T* src, size_t m)
+    {
+        if (n != m) alloc(m);
+        if (m) hipCheck(hipMemcpy(p, src, m * sizeof(T), hipMemcpyHostToDevice), "hipMemcpy H2D");
+    }
+    void up(const std::vector<T>& v) { up(v.data(), v.size()); }
+    void zero() { if (n) hipCheck(hipMemset(p, 0, n * sizeof(T)), "hipMemset"); }
+    void dl(T* dst) const
+    {
+        if (n) hipCheck(hipMemcpy(dst, p, n * sizeof(T), hipMemcpyDeviceToHost), "hipMemcpy D2H");
+    }
+};
+
+inline void upD(DBuf<float>& b, const std::vector<double>& v)
+{
+    std::vector<float> f(v.size());
+    for (size_t i = 0; i < v.size(); ++i) f[i] = static_cast<float>(v[i]);
+    b.up(f);
+}
+
+std::string lowerStr(std::string s)
+{
+    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+bool contains(const std::string& s, const char* t)
+{
+    return s.find(t) != std::string::npos;
+}
+
+// ---------------------------------------------------------------------------
+// Boundary condition mapping (OpenFOAM words -device codes)
+// ---------------------------------------------------------------------------
+int mapUbc(const std::string& raw)
+{
+    const std::string t = lowerStr(raw);
+    if (t == "fixedvalue") return BCU_FIXED;
+    if (t == "noslip") return BCU_FIXED;
+    if (t == "movingwallvelocity") return BCU_MOVINGWALL;
+    if (t == "freestreamvelocity") return BCU_FREESTREAM;
+    if (t == "inletoutlet") return BCU_INLETOUTLET;
+    if (t == "pressureinletoutletvelocity") return BCU_INLETOUTLET;
+    if (t == "zerogradient") return BCU_ZEROGRAD;
+    if (t == "slip" || t == "symmetry" || t == "symmetryplane") return BCU_SLIP;
+    if (t == "empty") return BCU_EMPTY;
+    if (t == "calculated") return BCU_ZEROGRAD;
+    throw std::runtime_error("unsupported U boundary condition type: '" + raw + "'");
+}
+
+int mapPbc(const std::string& raw)
+{
+    const std::string t = lowerStr(raw);
+    if (t == "fixedvalue") return BCP_FIXED;
+    if (t == "freestreampressure") return BCP_FREESTREAM;
+    if (t == "inletoutlet") return BCP_INLETOUTLET;
+    if (t == "zerogradient" || t == "fixedfluxpressure" || t == "symmetry" || t == "symmetryplane"
+        || t == "calculated" || t == "slip") return BCP_ZEROGRAD;
+    if (t == "empty") return BCP_EMPTY;
+    throw std::runtime_error("unsupported p boundary condition type: '" + raw + "'");
+}
+
+int mapKbc(const std::string& raw)
+{
+    const std::string t = lowerStr(raw);
+    if (t == "fixedvalue") return BCS_FIXED;
+    if (t == "inletoutlet") return BCS_INLETOUTLET;
+    if (t == "kqrwallfunction") return BCS_ZEROGRAD;
+    if (t == "zerogradient" || t == "symmetry" || t == "symmetryplane" || t == "calculated" || t == "slip")
+        return BCS_ZEROGRAD;
+    if (t == "empty") return BCS_EMPTY;
+    throw std::runtime_error("unsupported k boundary condition type: '" + raw + "'");
+}
+
+int mapObc(const std::string& raw)
+{
+    const std::string t = lowerStr(raw);
+    if (t == "fixedvalue") return BCS_FIXED;
+    if (t == "inletoutlet") return BCS_INLETOUTLET;
+    if (t == "omegawallfunction") return BCS_OMEGAWALL;
+    if (t == "zerogradient" || t == "symmetry" || t == "symmetryplane" || t == "calculated" || t == "slip")
+        return BCS_ZEROGRAD;
+    if (t == "empty") return BCS_EMPTY;
+    throw std::runtime_error("unsupported omega boundary condition type: '" + raw + "'");
+}
+
+int mapNutBc(const std::string& raw)
+{
+    const std::string t = lowerStr(raw);
+    if (t == "nutlowrewallfunction" || t == "nutkwallfunction" || t == "nutuspaldingwallfunction")
+        return BCN_WALL;
+    if (t == "empty" || t == "calculated" || t == "zerogradient" || t == "fixedvalue") return BCN_NORMAL;
+    throw std::runtime_error("unsupported nut boundary condition type: '" + raw + "'");
+}
+
+struct BcHost {
+    int nBF = 0;
+    std::vector<int> typeU, typeP, typeK, typeOm, typeNut, forceMask;
+    std::vector<float> inUx, inUy, inUz, inP, inK, inOm;
+    std::vector<float> ubx, uby, ubz, pb, kb, omb;
+};
+
+void readVecSource(const PatchFieldData& d, int srcKind, int off, int nF,
+                   std::vector<float>& X, std::vector<float>& Y, std::vector<float>& Z)
+{
+    if (srcKind < 0) return;
+    const std::vector<double>* src = &d.value;
+    if (srcKind == 1) src = &d.freestreamValue;
+    else if (srcKind == 2) src = &d.inletValue;
+    if (src->size() != static_cast<size_t>(3 * nF) && srcKind != 0) src = &d.value;
+    if (src->size() == static_cast<size_t>(3 * nF)) {
+        for (int i = 0; i < nF; ++i) {
+            X[off + i] = static_cast<float>((*src)[3 * i + 0]);
+            Y[off + i] = static_cast<float>((*src)[3 * i + 1]);
+            Z[off + i] = static_cast<float>((*src)[3 * i + 2]);
+        }
+    } else if (src->size() == 3) {
+        for (int i = 0; i < nF; ++i) {
+            X[off + i] = static_cast<float>((*src)[0]);
+            Y[off + i] = static_cast<float>((*src)[1]);
+            Z[off + i] = static_cast<float>((*src)[2]);
+        }
+    }
+}
+
+void readScalarSource(const PatchFieldData& d, int srcKind, int off, int nF, std::vector<float>& out)
+{
+    if (srcKind < 0) return;
+    const std::vector<double>* src = &d.value;
+    if (srcKind == 1) src = &d.freestreamValue;
+    else if (srcKind == 2) src = &d.inletValue;
+    if (src->size() != static_cast<size_t>(nF) && srcKind != 0) src = &d.value;
+    if (src->size() == static_cast<size_t>(nF)) {
+        for (int i = 0; i < nF; ++i) out[off + i] = static_cast<float>((*src)[i]);
+    } else if (src->size() == 1) {
+        for (int i = 0; i < nF; ++i) out[off + i] = static_cast<float>((*src)[0]);
+    }
+}
+
+BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
+{
+    BcHost b;
+    b.nBF = nFaces - nInt;
+    const int n = b.nBF;
+    b.typeU.assign(n, BCU_ZEROGRAD);
+    b.typeP.assign(n, BCP_ZEROGRAD);
+    b.typeK.assign(n, BCS_ZEROGRAD);
+    b.typeOm.assign(n, BCS_ZEROGRAD);
+    b.typeNut.assign(n, BCN_NORMAL);
+    b.forceMask.assign(n, 0);
+    b.inUx.assign(n, 0.f); b.inUy.assign(n, 0.f); b.inUz.assign(n, 0.f);
+    b.inP.assign(n, 0.f); b.inK.assign(n, 0.f); b.inOm.assign(n, 0.f);
+    b.ubx.assign(n, 0.f); b.uby.assign(n, 0.f); b.ubz.assign(n, 0.f);
+    b.pb.assign(n, 0.f); b.kb.assign(n, 0.f); b.omb.assign(n, 0.f);
+
+    const auto& patches = fc.mesh.patches;
+    for (size_t pi = 0; pi < patches.size(); ++pi) {
+        const auto& P = patches[pi];
+        const int nF = P.nFaces;
+        if (nF == 0) continue;
+        const int off = P.startFace - nInt;
+        if (off < 0 || off + nF > n) {
+            throw std::runtime_error("patch '" + P.name + "' face range is not on the boundary");
+        }
+        const PatchFieldData& ud = fc.U.bc.at(pi);
+        const PatchFieldData& pd = fc.p.bc.at(pi);
+        const PatchFieldData& kd = fc.k.bc.size() > pi ? fc.k.bc[pi] : PatchFieldData{};
+        const PatchFieldData& od = fc.omega.bc.size() > pi ? fc.omega.bc[pi] : PatchFieldData{};
+        const PatchFieldData& nd = fc.nut.bc.size() > pi ? fc.nut.bc[pi] : PatchFieldData{};
+
+        int tu = mapUbc(ud.type);
+        int tp = mapPbc(pd.type);
+        int tk = BCS_ZEROGRAD, to = BCS_ZEROGRAD, tn = BCN_NORMAL;
+        if (model == 1) {
+            tk = mapKbc(kd.type);
+            to = mapObc(od.type);
+            tn = mapNutBc(nd.type);
+        }
+        if (P.type == "empty") {
+            tu = BCU_EMPTY; tp = BCP_EMPTY; tk = BCS_EMPTY; to = BCS_EMPTY; tn = BCN_NORMAL;
+        }
+        for (int i = 0; i < nF; ++i) {
+            b.typeU[off + i] = tu;
+            b.typeP[off + i] = tp;
+            b.typeK[off + i] = tk;
+            b.typeOm[off + i] = to;
+            b.typeNut[off + i] = tn;
+        }
+        if (P.type != "empty") {
+            readVecSource(ud, tu == BCU_FIXED ? 0 : (tu == BCU_FREESTREAM ? 1 : (tu == BCU_INLETOUTLET ? 2 : -1)),
+                          off, nF, b.inUx, b.inUy, b.inUz);
+            readVecSource(ud, 0, off, nF, b.ubx, b.uby, b.ubz);
+            readScalarSource(pd, tp == BCP_FIXED ? 0 : (tp == BCP_FREESTREAM ? 1 : (tp == BCP_INLETOUTLET ? 2 : -1)), off, nF, b.inP);
+            readScalarSource(pd, 0, off, nF, b.pb);
+            if (model == 1) {
+                readScalarSource(kd, tk == BCS_FIXED ? 0 : (tk == BCS_INLETOUTLET ? 2 : -1), off, nF, b.inK);
+                readScalarSource(kd, 0, off, nF, b.kb);
+                readScalarSource(od, to == BCS_FIXED ? 0 : (to == BCS_INLETOUTLET ? 2 : -1), off, nF, b.inOm);
+                readScalarSource(od, 0, off, nF, b.omb);
+            }
+        }
+    }
+
+    if (fc.force.enabled) {
+        for (const auto& name : fc.force.patches) {
+            bool found = false;
+            for (size_t pi = 0; pi < patches.size(); ++pi) {
+                if (patches[pi].name != name) continue;
+                found = true;
+                const auto& P = patches[pi];
+                const int off = P.startFace - nInt;
+                if (off < 0 || off + P.nFaces > n) throw std::runtime_error("force patch range error: " + name);
+                for (int i = 0; i < P.nFaces; ++i) b.forceMask[off + i] = 1;
+                break;
+            }
+            if (!found) throw std::runtime_error("force patch not found: " + name);
+        }
+    }
+    return b;
+}
+
+// ---------------------------------------------------------------------------
+// Rigid-body motion model
+// ---------------------------------------------------------------------------
+struct MotionModel {
+    bool enabled = false;
+    double axis[3] = {0.0, 1.0, 0.0};
+    double origin[3] = {0.0, 0.0, 0.0};
+    int mode = 0;  // 0 table/constant from case, 2 ramp, 3 sine, 4 constant omega
+    std::vector<std::pair<double, double>> table;
+    bool hasTable = false;
+    double omegaConst = 0.0;
+    double omegaPitch = 0.0, tRamp = 0.0, alphaStart = 0.0, alphaEnd = 0.0;
+    double omegaFreq = 0.0, alphaMean = 0.0, alphaAmp = 0.0;
+
+    double omegaAt(double t) const
+    {
+        if (mode == 2) return (t >= 0.0 && t < tRamp) ? omegaPitch : 0.0;
+        if (mode == 3) return alphaAmp * omegaFreq * std::cos(omegaFreq * t);
+        if (mode == 4) return omegaConst;
+        if (!hasTable) return enabled ? omegaConst : 0.0;
+        if (table.empty()) return 0.0;
+        if (t <= table.front().first) return table.front().second;
+        if (t >= table.back().first) return table.back().second;
+        for (size_t i = 0; i + 1 < table.size(); ++i) {
+            const double t0 = table[i].first, t1 = table[i + 1].first;
+            if (t >= t0 && t <= t1) {
+                if (t1 <= t0) return table[i + 1].second;
+                const double f = (t - t0) / (t1 - t0);
+                return table[i].second + f * (table[i + 1].second - table[i].second);
+            }
+        }
+        return table.back().second;
+    }
+
+    double angleAt(double t) const
+    {
+        if (!enabled) return 0.0;
+        if (mode == 2) {
+            if (t <= 0.0) return alphaStart;
+            const double a = alphaStart + omegaPitch * std::min(t, tRamp);
+            return omegaPitch >= 0.0 ? std::min(a, alphaEnd) : std::max(a, alphaEnd);
+        }
+        if (mode == 3) return alphaMean + alphaAmp * std::sin(omegaFreq * t);
+        if (mode == 4) return omegaConst * t;
+        if (!hasTable) return omegaConst * t;
+        if (t <= 0.0) return 0.0;
+        double ang = 0.0, ta = 0.0, wa = omegaAt(0.0);
+        for (const auto& kv : table) {
+            if (kv.first <= 0.0 || kv.first >= t) continue;
+            const double tb = kv.first;
+            ang += 0.5 * (wa + omegaAt(tb)) * (tb - ta);
+            ta = tb; wa = omegaAt(tb);
+        }
+        ang += 0.5 * (wa + omegaAt(t)) * (t - ta);
+        return ang;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Simulation
+// ---------------------------------------------------------------------------
+class Simulation {
+public:
+    Simulation(const FoamCase& fc, const RunOptions& opt);
+    ~Simulation();
+    void run();
+
+private:
+    const FoamCase& fc_;
+    RunOptions opt_;
+    MeshGeom mg_;
+
+    // ---- configuration ----
+    int nCells_ = 0, nFaces_ = 0, nInt_ = 0, nBF_ = 0;
+    double nu_ = 0.0, rho_ = 1.0;
+    double dt_ = 1e-3, startTime_ = 0.0;
+    long long steps_ = 1;
+    int nOuter_ = 1, nCorrectors_ = 1, nNonOrth_ = 0;
+    bool steady_ = false;
+    double relaxP_ = 1.0, relaxK_ = 1.0, relaxOm_ = 1.0;
+    // solver tolerances resolved as: CLI flag > case fvSolution relTol > built-in default
+    double pRelTol_ = 2e-2, pFinalRelTol_ = 2e-3;
+    double uRelTol_ = 5e-2, uFinalRelTol_ = 1e-2;
+    double turbRelTol_ = 1e-2, turbFinalRelTol_ = 1e-3;
+    int model_ = 0;  // 0 laminar, 1 SST, 2 Smagorinsky, 3 WALE
+    int backward_ = 0, convU_ = 0;
+    bool limitGradU_ = false;
+    float relaxU_ = 1.0f;
+    // --- robustness knobs (env) ---
+    long long warmupUpwind_ = 0, nonOrthDefer_ = 0, relaxRampSteps_ = 0;
+    float relaxRampStart_ = 0.5f, relaxScale_ = 1.0f;
+    bool rollback_ = false;
+    int rollbackCount_ = 0;
+    float relaxUe_ = 1.0f, relaxPe_ = 1.0f, relaxKe_ = 1.0f, relaxOme_ = 1.0f;
+    int convUe_ = 0, nNonOrthe_ = 0;
+    DBuf<float> bkUx_, bkUy_, bkUz_, bkp_, bkk_, bkom_, bkphi_;
+    bool haveBackup_ = false;
+    bool pSingular_ = false;
+    int pRefCell_ = 0;
+    float pRefValue_ = 0.0f;
+    double magUInf_ = 0.0, chord_ = 1.0;
+    MotionModel motion_;
+    ForceSettings force_;
+    float cs_ = 0.17f, cw_ = 0.325f;
+
+    // ---- geometry (device) ----
+    DBuf<int> owner_, neighbour_, cfStart_, cfFaces_;
+    DBuf<float> cfx0_, cfy0_, cfz0_, cx0_, cy0_, cz0_;
+    DBuf<float> sfx0_, sfy0_, sfz0_, kx0_, ky0_, kz0_;
+    DBuf<float> cfx_, cfy_, cfz_, cx_, cy_, cz_;
+    DBuf<float> sfx_, sfy_, sfz_, kx_, ky_, kz_;
+    DBuf<float> magSf_, delta_, w_, mask_, V_, wallDist_, lesDelta_;
+    DBuf<float> phiG_, ugx_, ugy_, ugz_;
+
+    // ---- fields (device) ----
+    DBuf<float> Ux_, Uy_, Uz_, Uox_, Uoy_, Uoz_, Uo2x_, Uo2y_, Uo2z_;
+    DBuf<float> Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, inUx_, inUy_, inUz_;
+    DBuf<int> bcU_, bcP_, bcK_, bcOm_, bcNut_, forceMask_;
+    DBuf<float> inP_, inK_, inOm_;
+    DBuf<float> p_, pb_, vfP_, refP_;
+    DBuf<float> k_, ko_, ko2_, kb_, vfK_, refK_;
+    DBuf<float> om_, omo_, omo2_, omb_, vfOm_, refOm_;
+    DBuf<float> nut_, nut2_, nutB_;
+    DBuf<float> gU_, gP_, gK_, gOm_;
+    DBuf<float> pk_, gamma_, beta_, alphaK_, alphaOmega_, pom_, bso_, bo_, crossDiff_, gbyNu_;
+    DBuf<float> srcK_, sinkK_, srcOm_, sinkOm_, diffCell_, nuEff_;
+    DBuf<float> mDiag_, mUpper_, mLower_, mRhsX_, mRhsY_, mRhsZ_;
+    DBuf<float> srhsX_, srhsY_, srhsZ_, divTmp_;
+    DBuf<float> pDiag_, pUpper_, pLower_, pRhs_;
+    DBuf<float> scDiag_, scUpper_, scLower_, scRhs_;
+    DBuf<float> Hx_, Hy_, Hz_, rAU_, phi_, phiHbyA_, phiOld_, phiGoldOld_, pcorr_, pcorrVf_, pcorrZero_;
+    DBuf<int> omWallCell_;
+    DBuf<float> pAface_;
+    DBuf<float> forceSum_;
+    DBuf<float> f23_, sqrtS2_, divU_;
+    DBuf<float> pOldRelax_;
+    bool fieldsPrepared_ = false;
+    bool restartMode_ = false;   // --time with a non-zero numeric time directory
+    double kPeakUsed_ = -1.0;    // k_peak = alpha_dot_peak*c/(2U) actually used
+    double baseAlphaDeg_ = 0.0;
+    double artifactRampTime_ = -1.0;
+    DBuf<float> coSum_;
+    int nArtifacts_ = 0;
+    std::unique_ptr<AgmgSolver> agmg_;
+    bool useAgmg_ = true;
+    int agmgCoarse_ = 96, agmgPre_ = 1, agmgPost_ = 1, agmgCycle_ = 0;
+    float agmgOmega_ = 0.8f;
+    bool agmgPrinted_ = false;
+    double prevTheta_ = 0.0;
+    long long debugStep_ = -1;
+    double tMom_ = 0.0, tPress_ = 0.0, tTurb_ = 0.0, tCorr_ = 0.0, tForce_ = 0.0;
+    DBuf<float> fx_, fy_, fz_, mx_, my_, mz_, cofR_;
+
+    GpuGeom G_;
+    LduMatrixView momView_{}, pView_{}, scView_{};
+    std::unique_ptr<LduSolver> ldu_;
+
+    struct Series {
+        std::vector<double> t, alpha, CL, CD, Cm, ms, Co;
+        std::vector<int> pIters;
+        std::vector<double> pResid;
+    } series_;
+    bool isArtifactSample(double t, double cl, double cd, double cm) const;
+    double lastPRelResid_ = 0.0;
+    int lastPIters_ = 0;
+    double totalWall_ = 0.0;
+    long long curStep_ = 0;
+
+    // ---- helpers ----
+    void setupMeshAndFields(const BcHost& bc);
+    GpuGeom buildGeomView() const;
+    GpuU gpuU();
+    GpuS gpuS(const DBuf<float>& f, const DBuf<float>& old, const DBuf<float>& old2,
+              const DBuf<float>& face, const DBuf<float>& vf, const DBuf<float>& ref);
+    void rotateTo(double theta);
+    void meshVelocity(double t, double thetaPrev = 0.0);
+    void correctPhiForMesh();
+    void gradientsAll(bool withTurbGrads);
+    void gradUCompute();
+    void refreshBcs(double t);
+    void updateNu();
+    void lesUpdate();
+    void momentumSolve(bool finalOuter);
+    void pressureCorrector(bool finalOuter, bool finalCorrector);
+    void turbulenceCorrect(bool finalOuter);
+    void computeForces(double& CL, double& CD, double& Cm);
+    void debugScalar(const char* name, const DBuf<float>& b);
+    void debugVec3(const char* name, const DBuf<float>& x, const DBuf<float>& y, const DBuf<float>& z);
+    void writeProfiles();
+    void prepareFieldsDir(const std::string& dir);
+    void writePolyMesh(const std::filesystem::path& dir);
+    void writeFields(const std::string& dir, double time);
+    void writeJson();
+};
+
+Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
+    : fc_(fc), opt_(opt), mg_(computeMeshGeom(fc.mesh))
+{
+    if (!fc.U.present || !fc.p.present) throw std::runtime_error("case must contain U and p fields");
+    nCells_ = fc.mesh.nCells;
+    nFaces_ = fc.mesh.nFaces;
+    nInt_ = fc.mesh.nInternalFaces;
+    nBF_ = nFaces_ - nInt_;
+    if (nCells_ <= 0 || nBF_ < 0) throw std::runtime_error("invalid mesh");
+
+    if (!fc.transport.hasNu || fc.transport.nu <= 0.0) {
+        throw std::runtime_error("missing/invalid nu in constant/physicalProperties");
+    }
+    nu_ = fc.transport.nu;
+    rho_ = fc.transport.hasRho && fc.transport.rho > 0.0 ? fc.transport.rho : 1.0;
+    if (fc.force.enabled && fc.force.rhoInf > 0.0) rho_ = fc.force.rhoInf;
+
+    dt_ = opt.dt > 0.0 ? opt.dt : (fc.time.deltaT > 0.0 ? fc.time.deltaT : 1e-3);
+    startTime_ = fc.time.startTime;
+    // Restart: a non-zero numeric --time directory name becomes the start time (the
+    // default "0" keeps controlDict startTime, which some cases set to a phase time).
+    if (!fc.timeName.empty() && fc.timeName != "0") {
+        try {
+            size_t pos = 0;
+            const double tv = std::stod(fc.timeName, &pos);
+            if (pos == fc.timeName.size()) {
+                startTime_ = tv;
+                restartMode_ = true;
+            }
+        } catch (...) {
+        }
+    }
+    // Static angle of attack from case metadata (case.spec.json), used by --motion none
+    // and as the base angle for a moving mesh (0 when no metadata is present). Steady cases
+    // without case.spec.json carry it in the lift direction: liftDir = (-sin a, 0, cos a).
+    {
+        bool fromSpec = false;
+        std::ifstream spec(fc.caseDir + "/case.spec.json");
+        if (spec) {
+            try {
+                nlohmann::json sj = nlohmann::json::parse(spec);
+                if (sj.contains("alpha_deg") && sj["alpha_deg"].is_number()) {
+                    baseAlphaDeg_ = sj["alpha_deg"].get<double>();
+                    fromSpec = true;
+                }
+            } catch (...) {
+            }
+        }
+        if (!fromSpec && fc.force.enabled && fc.force.hasLiftDir) {
+            baseAlphaDeg_ = std::atan2(-fc.force.liftDir.x, fc.force.liftDir.z) * 180.0 / kPi;
+        }
+    }
+    const double endT = opt.endTime >= 0.0 ? opt.endTime : fc.time.endTime;
+    if (opt.maxSteps >= 0) steps_ = opt.maxSteps;
+    else if (endT > startTime_) steps_ = static_cast<long long>(std::ceil((endT - startTime_) / dt_ - 1e-9));
+    else steps_ = 50;
+    if (steps_ < 1) steps_ = 1;
+
+    if (const char* e = std::getenv("FVMCFD_NO_AGMG")) useAgmg_ = (std::atoi(e) == 0);
+    if (const char* e = std::getenv("FVMCFD_DEBUG_STEP")) debugStep_ = std::atoll(e);
+    if (const char* e = std::getenv("FVMCFD_AGMG_COARSE")) agmgCoarse_ = std::atoi(e);
+    if (const char* e = std::getenv("FVMCFD_AGMG_PRE")) agmgPre_ = std::atoi(e);
+    if (const char* e = std::getenv("FVMCFD_AGMG_POST")) agmgPost_ = std::atoi(e);
+    if (const char* e = std::getenv("FVMCFD_AGMG_OMEGA")) agmgOmega_ = static_cast<float>(std::atof(e));
+    if (const char* e = std::getenv("FVMCFD_AGMG_CYCLE")) agmgCycle_ = std::atoi(e);
+    if (const char* e = std::getenv("FVMCFD_WARMUP_UPWIND")) warmupUpwind_ = std::atoll(e);
+    if (const char* e = std::getenv("FVMCFD_NONORTH_DEFER")) nonOrthDefer_ = std::atoll(e);
+    if (const char* e = std::getenv("FVMCFD_RELAX_RAMP")) relaxRampSteps_ = std::atoll(e);
+    if (const char* e = std::getenv("FVMCFD_RELAX_RAMP_START")) relaxRampStart_ = static_cast<float>(std::atof(e));
+    if (std::getenv("FVMCFD_ROLLBACK")) rollback_ = true;
+
+    // end of the initial pitch ramp: the reference artifact rule excludes
+    // [T_ramp, T_ramp + 3*dt] (the omega table jumps to zero there with a step discontinuity).
+    artifactRampTime_ = -1.0;
+    if (motion_.enabled) {
+        if (motion_.mode == 2) {
+            artifactRampTime_ = startTime_ + motion_.tRamp;
+        } else if (motion_.mode == 0 && motion_.hasTable) {
+            for (size_t i = 1; i < motion_.table.size(); ++i) {
+                if (motion_.table[i].second <= 1e-12 && motion_.table[i - 1].second > 1e-12) {
+                    artifactRampTime_ = motion_.table[i - 1].first;
+                    break;
+                }
+            }
+        }
+    }
+
+    nOuter_ = opt.nOuter > 0 ? opt.nOuter : std::max(1, fc.pimple.nOuterCorrectors);
+    nCorrectors_ = opt.nCorrectors > 0 ? opt.nCorrectors : std::max(1, fc.pimple.nCorrectors);
+    nNonOrth_ = std::max(0, fc.pimple.nNonOrthogonalCorrectors);
+    steady_ = opt.steady || lowerStr(fc.schemes.ddt).find("steadystate") != std::string::npos;
+    if (steady_) {
+        // SIMPLE: one momentum predictor + one pressure corrector per outer iteration
+        nOuter_ = 1;
+        nCorrectors_ = 1;
+        relaxP_ = fc.pimple.relaxP > 0.0 ? fc.pimple.relaxP : 1.0;
+        relaxK_ = fc.pimple.relaxK > 0.0 ? fc.pimple.relaxK : 1.0;
+        relaxOm_ = fc.pimple.relaxOmega > 0.0 ? fc.pimple.relaxOmega : 1.0;
+    }
+    {
+        // OpenFOAM relTol is a ratio to the initial residual, the same meaning as our
+        // relative tolerance; use it when the CLI did not override. For the Final solvers
+        // relTol is usually 0 (absolute tolerance); then use the case tolerance (normalised
+        // residual) as a floor and 0.1 x the intermediate relTol as the relative target.
+        auto interRel = [](bool setFlag, double cli, double caseRel, double fallback) {
+            if (setFlag) return cli;
+            if (std::isfinite(caseRel) && caseRel > 0.0) return std::min(caseRel, 1.0);
+            return fallback;
+        };
+        auto finalRel = [](bool setFlag, double cli, double caseRel, double caseTol, double inter,
+                           double fallback) {
+            if (setFlag) return cli;
+            if (std::isfinite(caseRel) && caseRel > 0.0) return std::min(caseRel, 1.0);
+            double v = 0.1 * inter;
+            if (std::isfinite(caseTol) && caseTol > 0.0 && caseTol > v) v = caseTol;
+            if (v <= 0.0 || !std::isfinite(v)) v = fallback;
+            return std::min(v, 0.1);
+        };
+        const auto& pp = fc.pimple.pSolver;
+        const auto& ppf = fc.pimple.pSolverFinal;
+        const auto& uu = fc.pimple.uSolver;
+        const auto& uuf = fc.pimple.uSolverFinal;
+        const auto& kk = fc.pimple.kSolver;
+        const auto& kkf = fc.pimple.kSolverFinal;
+        pRelTol_ = interRel(opt.pRelTolSet, opt.pRelTol, pp.relTol, pRelTol_);
+        pFinalRelTol_ = finalRel(opt.pFinalRelTolSet, opt.pFinalRelTol, ppf.relTol, ppf.tolerance,
+                                 pRelTol_, pFinalRelTol_);
+        uRelTol_ = interRel(opt.uRelTolSet, opt.uRelTol, uu.relTol, uRelTol_);
+        uFinalRelTol_ = finalRel(opt.uFinalRelTolSet, opt.uFinalRelTol, uuf.relTol, uuf.tolerance,
+                                 uRelTol_, uFinalRelTol_);
+        turbRelTol_ = interRel(opt.turbRelTolSet, opt.turbRelTol, kk.relTol, turbRelTol_);
+        turbFinalRelTol_ = finalRel(opt.turbFinalRelTolSet, opt.turbFinalRelTol, kkf.relTol,
+                                    kkf.tolerance, turbRelTol_, turbFinalRelTol_);
+    }
+    relaxU_ = static_cast<float>(fc.pimple.relaxU > 0.0 ? fc.pimple.relaxU : 1.0);
+    pRefCell_ = fc.pimple.pRefCell >= 0 && fc.pimple.pRefCell < nCells_ ? fc.pimple.pRefCell : 0;
+    pRefValue_ = static_cast<float>(fc.pimple.pRefValue);
+
+    // schemes
+    backward_ = contains(lowerStr(fc.schemes.ddt), "backward") ? 1 : 0;
+    limitGradU_ = contains(lowerStr(fc.schemes.gradU), "celllimited");
+    {
+        const std::string d = lowerStr(fc.schemes.divU);
+        if (contains(d, "linearupwind")) convU_ = 2;
+        else if (contains(d, "upwind")) convU_ = 0;
+        else convU_ = 1;
+    }
+
+    // turbulence model
+    {
+        const std::string m = lowerStr(opt.turbModel);
+        if (m == "laminar") model_ = 0;
+        else if (m == "komegasst") model_ = 1;
+        else if (m == "smagorinsky") model_ = 2;
+        else if (m == "wale") model_ = 3;
+        else if (m == "case" || m.empty()) {
+            const std::string st = lowerStr(fc.turbulence.simulationType);
+            const std::string mm = lowerStr(fc.turbulence.model);
+            if (st == "les") {
+                if (contains(mm, "wale")) model_ = 3;
+                else model_ = 2;
+                if (!contains(mm, "wale") && !contains(mm, "smagorinsky")) {
+                    throw std::runtime_error("unsupported LES model in case: " + fc.turbulence.model);
+                }
+            } else if ((st == "ras" && contains(mm, "komegasst")) || contains(mm, "komegasst")) {
+                model_ = 1;
+            } else if (st == "laminar" || !fc.turbulence.turbulenceOn || mm.empty()) {
+                model_ = 0;
+            } else {
+                throw std::runtime_error("unsupported turbulence model in case: " + fc.turbulence.model
+                                         + " (use --turb laminar|kOmegaSST|smagorinsky|wale)");
+            }
+        } else {
+            throw std::runtime_error("unknown --turb value: " + opt.turbModel);
+        }
+    }
+    if (model_ == 1 && (!fc.k.present || !fc.omega.present)) {
+        throw std::runtime_error("kOmegaSST requires k and omega fields in the case");
+    }
+    cs_ = static_cast<float>(opt.cs);
+    cw_ = static_cast<float>(opt.cw);
+
+    // forces
+    force_ = fc.force;
+    if (opt.uInf >= 0.0) force_.magUInf = opt.uInf;
+
+    // motion
+    motion_.axis[0] = fc.motion.axis.x; motion_.axis[1] = fc.motion.axis.y; motion_.axis[2] = fc.motion.axis.z;
+    motion_.origin[0] = fc.motion.origin.x; motion_.origin[1] = fc.motion.origin.y; motion_.origin[2] = fc.motion.origin.z;
+    if (opt.hasAxis) { motion_.axis[0] = opt.axis[0]; motion_.axis[1] = opt.axis[1]; motion_.axis[2] = opt.axis[2]; }
+    if (opt.hasOrigin) { motion_.origin[0] = opt.origin[0]; motion_.origin[1] = opt.origin[1]; motion_.origin[2] = opt.origin[2]; }
+    {
+        const double ax = motion_.axis[0], ay = motion_.axis[1], az = motion_.axis[2];
+        const double al = std::sqrt(ax * ax + ay * ay + az * az);
+        if (!(al > 1e-12)) throw std::runtime_error("motion axis is zero");
+        motion_.axis[0] /= al; motion_.axis[1] /= al; motion_.axis[2] /= al;
+    }
+    // far-field magnitude (for generated motion and force normalisation)
+    double uBase = 0.0;
+    if (force_.magUInf > 0.0) uBase = force_.magUInf;
+    if (opt.uInf >= 0.0) uBase = opt.uInf;
+    if (uBase <= 0.0) {
+        // fall back: maximum freestreamValue magnitude in 0/U, else 1
+        double best = 0.0;
+        for (const auto& ud : fc.U.bc) {
+            for (size_t i = 0; i + 2 < ud.freestreamValue.size(); i += 3) {
+                const double vx = ud.freestreamValue[i], vy = ud.freestreamValue[i + 1], vz = ud.freestreamValue[i + 2];
+                best = std::max(best, std::sqrt(vx * vx + vy * vy + vz * vz));
+            }
+        }
+        uBase = best > 0.0 ? best : 1.0;
+    }
+    magUInf_ = uBase;
+    chord_ = opt.chord > 0.0 ? opt.chord : (force_.lRef > 0.0 ? force_.lRef : 1.0);
+
+    motion_.mode = 0;
+    if (opt.motionMode == 1) {
+        motion_.enabled = false;
+    } else if (opt.motionMode == 0) {
+        motion_.enabled = fc.motion.enabled;
+        motion_.mode = 0;
+        motion_.hasTable = fc.motion.hasOmegaTable && !fc.motion.omegaTable.empty();
+        motion_.table = fc.motion.omegaTable;
+        motion_.omegaConst = fc.motion.hasConstantOmega ? fc.motion.constantOmega : 0.0;
+    } else if (opt.motionMode == 2) {
+        if (!(opt.kReduced >= 0.0) || !(magUInf_ > 0.0) || !(chord_ > 0.0))
+            throw std::runtime_error("ramp motion requires --k, U and chord > 0");
+        motion_.enabled = true;
+        motion_.mode = 2;
+        motion_.alphaStart = opt.alphaStartDeg * kPi / 180.0;
+        motion_.alphaEnd = opt.alphaEndDeg * kPi / 180.0;
+        double wp = 2.0 * opt.kReduced * magUInf_ / chord_;
+        if (motion_.alphaEnd < motion_.alphaStart) wp = -wp;
+        motion_.omegaPitch = wp;
+        motion_.tRamp = std::abs(wp) > 1e-30 ? (motion_.alphaEnd - motion_.alphaStart) / wp : 0.0;
+    } else if (opt.motionMode == 3) {
+        if (!((opt.kReduced >= 0.0) || (opt.kOmega >= 0.0)) || !(magUInf_ > 0.0) ||
+            !(chord_ > 0.0) || !(opt.alphaAmpDeg > 0.0))
+            throw std::runtime_error("sine motion requires --k (or --k-omega), --u, --chord and --alpha-amp > 0");
+        motion_.enabled = true;
+        motion_.mode = 3;
+        motion_.alphaMean = opt.alphaMeanDeg * kPi / 180.0;
+        motion_.alphaAmp = opt.alphaAmpDeg * kPi / 180.0;
+        if (opt.kOmega >= 0.0) {
+            // Leishman reduced frequency: omega_f = 2*k_omega*U/c
+            motion_.omegaFreq = 2.0 * opt.kOmega * magUInf_ / chord_;
+            kPeakUsed_ = opt.kOmega * motion_.alphaAmp;
+        } else {
+            motion_.omegaFreq = 2.0 * opt.kReduced * magUInf_ / (chord_ * motion_.alphaAmp);
+            kPeakUsed_ = opt.kReduced;
+        }
+    } else if (opt.motionMode == 4) {
+        motion_.enabled = true;
+        motion_.mode = 4;
+        motion_.omegaConst = opt.omega;
+    } else {
+        throw std::runtime_error("unknown motion mode");
+    }
+    if (kPeakUsed_ < 0.0) kPeakUsed_ = opt.kReduced;
+    // If the case has no motion dict but a motion mode was requested, keep default axis/origin.
+    if (opt.motionMode != 0 && !fc.motion.enabled) {
+        if (!opt.hasAxis) { motion_.axis[0] = 0; motion_.axis[1] = 1; motion_.axis[2] = 0; }
+    }
+
+    // pressure singularity: no fixedValue / freestreamPressure anywhere
+    {
+        bool hasDirichlet = false;
+        for (int t : buildBcHost(fc, nInt_, nFaces_, model_).typeP) {
+            if (t == BCP_FIXED || t == BCP_FREESTREAM) { hasDirichlet = true; break; }
+        }
+        pSingular_ = !hasDirichlet;
+    }
+
+    if (!opt_.quiet) {
+        std::printf("fvmcfd: cells=%d faces=%d internal=%d boundary=%d | nu=%.6g rho=%.6g | model=%s | motion=%s\n",
+                    nCells_, nFaces_, nInt_, nBF_, nu_, rho_,
+                    model_ == 1 ? "kOmegaSST" : (model_ == 2 ? "Smagorinsky" : (model_ == 3 ? "WALE" : "laminar")),
+                    motion_.enabled ? (motion_.mode == 0 ? "table/const" : (motion_.mode == 2 ? "ramp" : (motion_.mode == 3 ? "sine" : "constant"))) : "none");
+        std::printf("fvmcfd: dt=%.6g steps=%lld t0=%.6g nOuter=%d nCorrectors=%d pSingular=%d\n",
+                    dt_, steps_, startTime_, nOuter_, nCorrectors_, pSingular_ ? 1 : 0);
+    }
+}
+
+Simulation::~Simulation() = default;
+
+GpuGeom Simulation::buildGeomView() const
+{
+    GpuGeom g;
+    g.nCells = nCells_; g.nFaces = nFaces_; g.nIntFaces = nInt_; g.nBFaces = nBF_;
+    g.owner = owner_.p; g.neighbour = neighbour_.p; g.cfStart = cfStart_.p; g.cfFaces = cfFaces_.p;
+    g.Sfx = sfx_.p; g.Sfy = sfy_.p; g.Sfz = sfz_.p; g.magSf = magSf_.p;
+    g.Cfx = cfx_.p; g.Cfy = cfy_.p; g.Cfz = cfz_.p;
+    g.delta = delta_.p; g.Kx = kx_.p; g.Ky = ky_.p; g.Kz = kz_.p; g.w = w_.p; g.mask = mask_.p;
+    g.Cx = cx_.p; g.Cy = cy_.p; g.Cz = cz_.p; g.V = V_.p; g.wallDist = wallDist_.p;
+    g.phiG = phiG_.p; g.ugx = ugx_.p; g.ugy = ugy_.p; g.ugz = ugz_.p;
+    return g;
+}
+
+GpuU Simulation::gpuU()
+{
+    GpuU u;
+    u.x = Ux_.p; u.y = Uy_.p; u.z = Uz_.p;
+    u.oldx = Uox_.p; u.oldy = Uoy_.p; u.oldz = Uoz_.p;
+    u.old2x = Uo2x_.p; u.old2y = Uo2y_.p; u.old2z = Uo2z_.p;
+    u.bx = Ubx_.p; u.by = Uby_.p; u.bz = Ubz_.p;
+    u.vf = vfU_.p; u.refx = rfx_.p; u.refy = rfy_.p; u.refz = rfz_.p;
+    return u;
+}
+
+GpuS Simulation::gpuS(const DBuf<float>& f, const DBuf<float>& old, const DBuf<float>& old2,
+                      const DBuf<float>& face, const DBuf<float>& vf, const DBuf<float>& ref)
+{
+    GpuS s;
+    s.f = f.p; s.old = old.p; s.old2 = old2.p; s.face = face.p; s.vf = vf.p; s.ref = ref.p;
+    return s;
+}
+
+void Simulation::setupMeshAndFields(const BcHost& bc)
+{
+    const PolyMesh& m = fc_.mesh;
+    const MeshGeom& mg = mg_;
+
+    // topology
+    owner_.up(m.owner);
+    neighbour_.up(m.neighbour);
+    cfStart_.up(mg.cfStart);
+    cfFaces_.up(mg.cfFaces);
+
+    // geometry copies; zero the coefficients of empty-patch faces
+    MeshGeom g = mg;
+    std::vector<float> mask(nFaces_, 1.0f);
+    for (const auto& P : m.patches) {
+        if (lowerStr(P.type) != "empty") continue;
+        for (int f = P.startFace; f < P.startFace + P.nFaces; ++f) {
+            mask[f] = 0.0f;
+            g.delta[f] = 0.0;
+            g.nonOrth[f] = Vec3{};
+        }
+    }
+    // LES delta: 2D-aware (sqrt of in-plane cell area when the mesh has empty patches).
+    // This matches OpenFOAM's cubeRootVolDelta, which for nD == 2 uses sqrt(V/thickness)
+    // (V/thickness = in-plane cell area) and for nD == 3 uses cbrt(V).
+    std::vector<double> lesDelta(nCells_, 0.0);
+    for (const auto& P : m.patches) {
+        if (lowerStr(P.type) != "empty") continue;
+        for (int f = P.startFace; f < P.startFace + P.nFaces; ++f) {
+            const int c = m.owner[f];
+            lesDelta[c] = std::max(lesDelta[c], std::sqrt(g.magSf[f]));
+        }
+    }
+    for (int c = 0; c < nCells_; ++c) {
+        if (lesDelta[c] <= 0.0) lesDelta[c] = std::cbrt(g.cellVolume[c]);
+    }
+
+    std::vector<double> t;    auto d3 = [](const std::vector<Vec3>& v, int comp) {
+        std::vector<double> o(v.size());
+        for (size_t i = 0; i < v.size(); ++i) o[i] = comp == 0 ? v[i].x : (comp == 1 ? v[i].y : v[i].z);
+        return o;
+    };
+    upD(cfx0_, d3(g.faceCentre, 0)); upD(cfy0_, d3(g.faceCentre, 1)); upD(cfz0_, d3(g.faceCentre, 2));
+    upD(sfx0_, d3(g.faceArea, 0)); upD(sfy0_, d3(g.faceArea, 1)); upD(sfz0_, d3(g.faceArea, 2));
+    upD(kx0_, d3(g.nonOrth, 0)); upD(ky0_, d3(g.nonOrth, 1)); upD(kz0_, d3(g.nonOrth, 2));
+    upD(cx0_, d3(g.cellCentre, 0)); upD(cy0_, d3(g.cellCentre, 1)); upD(cz0_, d3(g.cellCentre, 2));
+    // current geometry = base
+    upD(cfx_, d3(g.faceCentre, 0)); upD(cfy_, d3(g.faceCentre, 1)); upD(cfz_, d3(g.faceCentre, 2));
+    upD(sfx_, d3(g.faceArea, 0)); upD(sfy_, d3(g.faceArea, 1)); upD(sfz_, d3(g.faceArea, 2));
+    upD(kx_, d3(g.nonOrth, 0)); upD(ky_, d3(g.nonOrth, 1)); upD(kz_, d3(g.nonOrth, 2));
+    upD(cx_, d3(g.cellCentre, 0)); upD(cy_, d3(g.cellCentre, 1)); upD(cz_, d3(g.cellCentre, 2));
+
+    upD(magSf_, g.magSf); upD(delta_, g.delta); upD(w_, g.weight); upD(V_, g.cellVolume);
+    upD(wallDist_, g.wallDistance); upD(lesDelta_, lesDelta);
+    mask_.up(mask);
+    phiG_.alloc(nFaces_, true); ugx_.alloc(nBF_, true); ugy_.alloc(nBF_, true); ugz_.alloc(nBF_, true);
+
+    // ---- fields ----
+    auto split3 = [&](const std::vector<double>& v, std::vector<float>& x, std::vector<float>& y,
+                      std::vector<float>& z) {
+        if (v.size() != static_cast<size_t>(3 * nCells_)) throw std::runtime_error("U internal size mismatch");
+        x.resize(nCells_); y.resize(nCells_); z.resize(nCells_);
+        for (int i = 0; i < nCells_; ++i) {
+            x[i] = static_cast<float>(v[3 * i]); y[i] = static_cast<float>(v[3 * i + 1]); z[i] = static_cast<float>(v[3 * i + 2]);
+        }
+    };
+    std::vector<float> ux, uy, uz, pp(nCells_);
+    split3(fc_.U.internal, ux, uy, uz);
+    if (fc_.p.internal.size() != static_cast<size_t>(nCells_)) throw std::runtime_error("p internal size mismatch");
+    for (int i = 0; i < nCells_; ++i) pp[i] = static_cast<float>(fc_.p.internal[i]);
+    if (opt_.uniformInit) {
+        const float u0 = static_cast<float>(magUInf_);
+        for (int i = 0; i < nCells_; ++i) { ux[i] = u0; uy[i] = 0.0f; uz[i] = 0.0f; pp[i] = 0.0f; }
+    }
+    Ux_.up(ux); Uy_.up(uy); Uz_.up(uz);
+    Uox_.up(ux); Uoy_.up(uy); Uoz_.up(uz);
+    Uo2x_.up(ux); Uo2y_.up(uy); Uo2z_.up(uz);
+    p_.up(pp);
+    Ubx_.up(bc.ubx); Uby_.up(bc.uby); Ubz_.up(bc.ubz);
+    inUx_.up(bc.inUx); inUy_.up(bc.inUy); inUz_.up(bc.inUz);
+    pb_.up(bc.pb); inP_.up(bc.inP);
+    vfU_.alloc(nBF_, true); rfx_.alloc(nBF_, true); rfy_.alloc(nBF_, true); rfz_.alloc(nBF_, true);
+    vfP_.alloc(nBF_, true); refP_.alloc(nBF_, true);
+
+    bcU_.up(bc.typeU); bcP_.up(bc.typeP);
+    bcK_.up(bc.typeK); bcOm_.up(bc.typeOm); bcNut_.up(bc.typeNut); forceMask_.up(bc.forceMask);
+
+    if (model_ == 1) {
+        if (fc_.k.internal.size() != static_cast<size_t>(nCells_) || fc_.omega.internal.size() != static_cast<size_t>(nCells_))
+            throw std::runtime_error("k/omega internal size mismatch");
+        std::vector<float> kk(nCells_), oo(nCells_), nn(nCells_, 0.0f);
+        for (int i = 0; i < nCells_; ++i) {
+            kk[i] = static_cast<float>(fc_.k.internal[i]);
+            oo[i] = static_cast<float>(fc_.omega.internal[i]);
+            if (fc_.nut.present && fc_.nut.internal.size() == static_cast<size_t>(nCells_))
+                nn[i] = static_cast<float>(fc_.nut.internal[i]);
+        }
+        k_.up(kk); ko_.up(kk); ko2_.up(kk);
+        om_.up(oo); omo_.up(oo); omo2_.up(oo);
+        nut_.up(nn); nut2_.up(nn);
+        kb_.up(bc.kb); inK_.up(bc.inK); vfK_.alloc(nBF_, true); refK_.alloc(nBF_, true);
+        omb_.up(bc.omb); inOm_.up(bc.inOm); vfOm_.alloc(nBF_, true); refOm_.alloc(nBF_, true);
+    } else {
+        k_.alloc(nCells_, true); ko_.alloc(nCells_, true); ko2_.alloc(nCells_, true);
+        om_.alloc(nCells_, true); omo_.alloc(nCells_, true); omo2_.alloc(nCells_, true);
+        nut_.alloc(nCells_, true); nut2_.alloc(nCells_, true);
+        kb_.alloc(nBF_, true); inK_.alloc(nBF_, true); vfK_.alloc(nBF_, true); refK_.alloc(nBF_, true);
+        omb_.alloc(nBF_, true); inOm_.alloc(nBF_, true); vfOm_.alloc(nBF_, true); refOm_.alloc(nBF_, true);
+    }
+    nutB_.alloc(nBF_, true);
+
+    gU_.alloc(9ULL * nCells_, true); gP_.alloc(3ULL * nCells_, true);
+    gK_.alloc(3ULL * nCells_, true); gOm_.alloc(3ULL * nCells_, true);
+
+    gbyNu_.alloc(nCells_, true);
+    f23_.alloc(nCells_, true); sqrtS2_.alloc(nCells_, true); divU_.alloc(nCells_, true);
+    pk_.alloc(nCells_, true); gamma_.alloc(nCells_, true); beta_.alloc(nCells_, true);
+    alphaK_.alloc(nCells_, true); alphaOmega_.alloc(nCells_, true);
+    pom_.alloc(nCells_, true); bso_.alloc(nCells_, true); bo_.alloc(nCells_, true);
+    crossDiff_.alloc(nCells_, true);
+    srcK_.alloc(nCells_, true); sinkK_.alloc(nCells_, true);
+    srcOm_.alloc(nCells_, true); sinkOm_.alloc(nCells_, true);
+    diffCell_.alloc(nCells_, true); nuEff_.alloc(nCells_, true);
+
+    mDiag_.alloc(nCells_, true); mUpper_.alloc(nInt_, true); mLower_.alloc(nInt_, true);
+    mRhsX_.alloc(nCells_, true); mRhsY_.alloc(nCells_, true); mRhsZ_.alloc(nCells_, true);
+    srhsX_.alloc(nCells_, true); srhsY_.alloc(nCells_, true); srhsZ_.alloc(nCells_, true);
+    divTmp_.alloc(nCells_, true);
+    pDiag_.alloc(nCells_, true); pUpper_.alloc(nInt_, true); pLower_.alloc(nInt_, true); pRhs_.alloc(nCells_, true);
+    scDiag_.alloc(nCells_, true); scUpper_.alloc(nInt_, true); scLower_.alloc(nInt_, true); scRhs_.alloc(nCells_, true);
+    Hx_.alloc(nCells_, true); Hy_.alloc(nCells_, true); Hz_.alloc(nCells_, true); rAU_.alloc(nCells_, true);
+    phi_.alloc(nFaces_, true); phiHbyA_.alloc(nFaces_, true);
+    phiOld_.alloc(nFaces_, true); phiGoldOld_.alloc(nFaces_, true);
+    pcorr_.alloc(nCells_, true); pcorrVf_.alloc(nBF_, true); pcorrZero_.alloc(nBF_, true);
+    pOldRelax_.alloc(nCells_, true);
+    if (rollback_) { bkUx_.alloc(nCells_); bkUy_.alloc(nCells_); bkUz_.alloc(nCells_); bkp_.alloc(nCells_);
+        bkphi_.alloc(nFaces_); if (model_ == 1) { bkk_.alloc(nCells_); bkom_.alloc(nCells_); } }
+    omWallCell_.alloc(nCells_, true);
+    {
+        std::vector<float> pcv(nBF_, 0.0f), pcz(nBF_, 0.0f);
+        for (int i = 0; i < nBF_; ++i) {
+            if (bc.typeP[i] == BCP_FIXED || bc.typeP[i] == BCP_FREESTREAM) pcv[i] = 1.0f;
+        }
+        pcorrVf_.up(pcv);
+        pcorrZero_.up(pcz);
+        std::vector<int> omw(nCells_, 0);
+        for (int bf = 0; bf < nBF_; ++bf) {
+            if (bc.typeOm[bf] == BCS_OMEGAWALL) omw[m.owner[nInt_ + bf]] = 1;
+        }
+        omWallCell_.up(omw);
+    }
+
+    fx_.alloc(nBF_, true); fy_.alloc(nBF_, true); fz_.alloc(nBF_, true);
+    mx_.alloc(nBF_, true); my_.alloc(nBF_, true); mz_.alloc(nBF_, true);
+    cofR_.alloc(3, true);
+    {
+        const float cr[3] = {static_cast<float>(force_.CofR.x), static_cast<float>(force_.CofR.y), static_cast<float>(force_.CofR.z)};
+        cofR_.up(cr, 3);
+    }
+
+    G_ = buildGeomView();
+    momView_.nCells = nCells_; momView_.nIntFaces = nInt_;
+    momView_.cfStart = cfStart_.p; momView_.cfFaces = cfFaces_.p; momView_.owner = owner_.p; momView_.neighbour = neighbour_.p;
+    momView_.diag = mDiag_.p; momView_.upper = mUpper_.p; momView_.lower = mLower_.p;
+    pView_ = momView_;
+    pView_.diag = pDiag_.p; pView_.upper = pUpper_.p; pView_.lower = pLower_.p;
+    scView_ = momView_;
+    scView_.diag = scDiag_.p; scView_.upper = scUpper_.p; scView_.lower = scLower_.p;
+
+    ldu_ = std::make_unique<LduSolver>(nCells_);
+    pAface_.alloc(nInt_, true);
+    forceSum_.alloc(6, true);
+    coSum_.alloc(1, true);
+    if (useAgmg_ && nInt_ > 0) {
+        agmg_ = std::make_unique<AgmgSolver>(nCells_, nInt_, fc_.mesh.owner.data(), fc_.mesh.neighbour.data());
+    }
+}
+
+void Simulation::rotateTo(double theta)
+{
+    if (!motion_.enabled) return;
+    const float axisF[3] = {static_cast<float>(motion_.axis[0]), static_cast<float>(motion_.axis[1]), static_cast<float>(motion_.axis[2])};
+    const float originF[3] = {static_cast<float>(motion_.origin[0]), static_cast<float>(motion_.origin[1]), static_cast<float>(motion_.origin[2])};
+    launch_rotate_geometry(axisF, originF, static_cast<float>(theta),
+                           nFaces_, nCells_,
+                           cfx0_.p, cfy0_.p, cfz0_.p, cfx_.p, cfy_.p, cfz_.p,
+                           sfx0_.p, sfy0_.p, sfz0_.p, sfx_.p, sfy_.p, sfz_.p,
+                           kx0_.p, ky0_.p, kz0_.p, kx_.p, ky_.p, kz_.p,
+                           cx0_.p, cy0_.p, cz0_.p, cx_.p, cy_.p, cz_.p);
+}
+
+void Simulation::meshVelocity(double t, double thetaPrev)
+{
+    float w[3] = {0.0f, 0.0f, 0.0f};
+    if (motion_.enabled) {
+        // average angular velocity over the last step: matches the swept-volume mesh
+        // motion of a rigid rotation (points move by the angle increment, not omega(tNew)*dt)
+        const double om = (motion_.angleAt(t) - thetaPrev) / dt_;
+        w[0] = static_cast<float>(motion_.axis[0] * om);
+        w[1] = static_cast<float>(motion_.axis[1] * om);
+        w[2] = static_cast<float>(motion_.axis[2] * om);
+    }
+    float o[3] = {static_cast<float>(motion_.origin[0]), static_cast<float>(motion_.origin[1]), static_cast<float>(motion_.origin[2])};
+    G_ = buildGeomView();
+    launch_mesh_velocity(G_, w, o, phiG_.p, ugx_.p, ugy_.p, ugz_.p);
+}
+
+void Simulation::correctPhiForMesh()
+{
+    // OpenFOAM fv::correctPhi (continuous-mesh path): rebuild the absolute flux from
+    // U + Uf, solve laplacian(1, pcorr) = div(phi) with pcorr = 0 on patches where p
+    // fixes its value (fixedValue / freestreamPressure), then make the flux relative.
+    G_ = buildGeomView();
+    launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
+                Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
+                phi_.p, ugx_.p, ugy_.p, ugz_.p);
+    launch_phi_abs_from_u(G_, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, phiHbyA_.p);
+    launch_fill(rAU_.p, 1.0f, nCells_);
+    launch_fill(gP_.p, 0.0f, 3LL * nCells_);
+    launch_pressure_assemble(G_, rAU_.p, phiHbyA_.p, pcorrVf_.p, pcorrZero_.p, gP_.p,
+                             pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p);
+    if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, 0.0f);
+    launch_fill(pcorr_.p, 0.0f, nCells_);
+    LduSolverParams prm;
+    prm.maxIter = std::max(100, opt_.maxIterP);
+    prm.tolerance = opt_.absTol;
+    prm.relTol = 1e-4;
+    if (useAgmg_ && agmg_) {
+        launch_negate_copy(pUpper_.p, pAface_.p, nInt_);
+        AgmgParams ap;
+        ap.maxCycles = 16;
+        ap.tolerance = opt_.absTol;
+        ap.relTol = 3e-2;
+        ap.preSweeps = agmgPre_; ap.postSweeps = agmgPost_; ap.omega = agmgOmega_;
+        ap.coarseMaxCells = agmgCoarse_; ap.cycleMode = agmgCycle_;
+        AgmgResult r0 = agmg_->solve(pcorr_.p, pRhs_.p, pDiag_.p, pAface_.p, ap);
+        if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
+            std::printf("  [pcorr] it=%d init=%.3e final=%.3e\n", r0.cycles, r0.initialResidual,
+                        r0.finalResidual);
+        }
+        if (std::getenv("FVMCFD_DEBUG_AGMG") && !agmgPrinted_) {
+            agmgPrinted_ = true;
+            std::printf("  [agmg] levels=%d coarseMax=%d pre=%d post=%d omega=%.2f cycle=%d it=%d\n",
+                        agmg_->numLevels(), agmgCoarse_, agmgPre_, agmgPost_, agmgOmega_, agmgCycle_, r0.cycles);
+        }
+    } else {
+        ldu_->pcg(pView_, pcorr_.p, pRhs_.p, prm);
+    }
+    launch_phi_correct(G_, phiHbyA_.p, rAU_.p, pcorr_.p, pcorrVf_.p, pcorrZero_.p, gP_.p, phi_.p);
+    launch_phi_sub_mesh(G_, phi_.p, phiG_.p);
+    if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
+        launch_phi_divergence(G_, phi_.p, divTmp_.p);
+        std::vector<float> hd(nCells_);
+        divTmp_.dl(hd.data());
+        double mx = 0.0, sum = 0.0;
+        for (float v : hd) { mx = std::max(mx, std::fabs((double)v)); sum += (double)v; }
+        std::printf("  [correctPhi] max|sum(phi_rel)|=%.3e sum=%.3e\n", mx, sum);
+    }
+}
+
+void Simulation::gradUCompute()
+{
+    G_ = buildGeomView();
+    launch_grad_vector(G_, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, gU_.p);
+    if (limitGradU_) {
+        launch_limit_grad_u(G_, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, gU_.p);
+    }
+}
+
+void Simulation::gradientsAll(bool withTurbGrads)
+{
+    gradUCompute();
+    G_ = buildGeomView();
+    launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
+    if (model_ == 1 && withTurbGrads) {
+        launch_grad_scalar(G_, k_.p, kb_.p, gK_.p);
+        launch_grad_scalar(G_, om_.p, omb_.p, gOm_.p);
+    }
+}
+
+void Simulation::refreshBcs(double)
+{
+    G_ = buildGeomView();
+    launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
+                Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
+                phi_.p, ugx_.p, ugy_.p, ugz_.p);
+    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p);
+    if (model_ == 1) {
+        launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
+        launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
+    }
+}
+
+void Simulation::updateNu()
+{
+    G_ = buildGeomView();
+    launch_add_const(nut_.p, static_cast<float>(nu_), nuEff_.p, nCells_);
+    launch_nut_boundary(G_, bcNut_.p, nut_.p, nutB_.p);
+}
+
+void Simulation::lesUpdate()
+{
+    G_ = buildGeomView();
+    if (model_ == 2) launch_les_smagorinsky(G_, gU_.p, lesDelta_.p, cs_, nut_.p);
+    else if (model_ == 3) launch_les_wale(G_, gU_.p, lesDelta_.p, cw_, nut_.p);
+    launch_nut_boundary(G_, bcNut_.p, nut_.p, nutB_.p);
+}
+
+void Simulation::momentumSolve(bool finalOuter)
+{
+    G_ = buildGeomView();
+    GpuU U = gpuU();
+    const float dt = static_cast<float>(dt_);
+    const float relax = relaxUe_;
+    launch_momentum_assemble(G_, U, phi_.p, gU_.p, gP_.p, nuEff_.p, nutB_.p, static_cast<float>(nu_),
+                             dt, backward_, convUe_, relax, steady_ ? 1 : 0,
+                             mDiag_.p, mUpper_.p, mLower_.p, mRhsX_.p, mRhsY_.p, mRhsZ_.p);
+    launch_make_solve_rhs(G_, mRhsX_.p, mRhsY_.p, mRhsZ_.p, gP_.p, srhsX_.p, srhsY_.p, srhsZ_.p);
+    LduSolverParams prm;
+    prm.maxIter = opt_.maxIterU;
+    prm.tolerance = opt_.absTol;
+    prm.relTol = finalOuter ? uFinalRelTol_ : uRelTol_;
+    LduSolveResult rx = ldu_->bicgstab(momView_, Ux_.p, srhsX_.p, prm);
+    LduSolveResult ry = ldu_->bicgstab(momView_, Uy_.p, srhsY_.p, prm);
+    LduSolveResult rz = ldu_->bicgstab(momView_, Uz_.p, srhsZ_.p, prm);
+    if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
+        std::printf("  [mom] it=%d/%d/%d res=%.3e/%.3e/%.3e init=%.3e conv=%d%d%d\n",
+                    rx.iterations, ry.iterations, rz.iterations, rx.finalResidual, ry.finalResidual,
+                    rz.finalResidual, rx.initialResidual, (int)rx.converged, (int)ry.converged, (int)rz.converged);
+        debugVec3("U after mom", Ux_, Uy_, Uz_);
+        debugScalar("mDiag", mDiag_);
+        debugScalar("srhsX", srhsX_);
+    }
+}
+
+void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
+{
+    G_ = buildGeomView();
+    // refresh BCs and pressure gradient for the current U
+    launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
+                Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
+                phi_.p, ugx_.p, ugy_.p, ugz_.p);
+    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p);
+    launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
+
+    // HbyA from current U and the momentum matrix
+    launch_hbya(G_, Ux_.p, Uy_.p, Uz_.p, mDiag_.p, mUpper_.p, mLower_.p,
+                mRhsX_.p, mRhsY_.p, mRhsZ_.p, Hx_.p, Hy_.p, Hz_.p, rAU_.p);
+    if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
+        debugVec3("HbyA", Hx_, Hy_, Hz_);
+        debugScalar("rAU", rAU_);
+    }
+    launch_phi_hbya(G_, Hx_.p, Hy_.p, Hz_.p, Ubx_.p, Uby_.p, Ubz_.p,
+                    Uox_.p, Uoy_.p, Uoz_.p, phiOld_.p, phiGoldOld_.p, rAU_.p,
+                    static_cast<float>(dt_), steady_ ? 0 : (backward_ ? 0 : 1), phiHbyA_.p);
+    // OpenFOAM nNonOrthogonalCorrectors: re-solve the pressure equation with the refreshed
+    // non-orthogonal gradient before the final flux/velocity update.
+    // SIMPLE relaxes the pressure FIELD after the solve (p.relax()), not the equation:
+    // keep the pre-solve p for the explicit relaxation after the flux correction.
+    const bool steadyPRelax = steady_ && relaxPe_ > 0.0 && relaxPe_ < 1.0;
+    if (steadyPRelax) launch_copy(p_.p, pOldRelax_.p, nCells_);
+    for (int no = 0; no <= nNonOrthe_; ++no) {
+    launch_pressure_assemble(G_, rAU_.p, phiHbyA_.p, vfP_.p, refP_.p, gP_.p,
+                             pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p);
+    if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, pRefValue_);
+
+    LduSolverParams prm;
+    prm.maxIter = opt_.maxIterP;
+    prm.tolerance = opt_.absTol;
+    prm.relTol = (finalOuter && finalCorrector) ? pFinalRelTol_ : pRelTol_;
+    if (useAgmg_ && agmg_) {
+        launch_negate_copy(pUpper_.p, pAface_.p, nInt_);
+        AgmgParams ap;
+        ap.maxCycles = std::min(opt_.maxIterP, 80);
+        ap.tolerance = opt_.absTol;
+        ap.relTol = prm.relTol;
+        ap.preSweeps = agmgPre_; ap.postSweeps = agmgPost_; ap.omega = agmgOmega_;
+        ap.coarseMaxCells = agmgCoarse_; ap.cycleMode = agmgCycle_;
+        AgmgResult r = agmg_->solve(p_.p, pRhs_.p, pDiag_.p, pAface_.p, ap);
+        lastPIters_ = r.cycles;
+        lastPRelResid_ = r.initialResidual > 0 ? r.finalResidual / r.initialResidual : r.finalResidual;
+        if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
+            std::printf("  [p-agmg] it=%d init=%.3e final=%.3e conv=%d\n", r.cycles,
+                        r.initialResidual, r.finalResidual, (int)r.converged);
+        }
+        if (std::getenv("FVMCFD_DEBUG_AGMG")) {
+            std::printf("  [p-dbg] step=%lld finalOuter=%d finalCorr=%d nonOrth=%d it=%d rel=%.3e final=%.3e conv=%d\n",
+                        curStep_, finalOuter ? 1 : 0, finalCorrector ? 1 : 0, no, r.cycles,
+                        r.initialResidual > 0 ? r.finalResidual / r.initialResidual : r.finalResidual,
+                        r.finalResidual, (int)r.converged);
+        }
+    } else {
+        LduSolveResult r = ldu_->pcg(pView_, p_.p, pRhs_.p, prm);
+        lastPIters_ = r.iterations;
+        lastPRelResid_ = r.initialResidual > 0 ? r.finalResidual / r.initialResidual : r.finalResidual;
+        if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
+            std::printf("  [p]   it=%d init=%.3e final=%.3e conv=%d\n", r.iterations, r.initialResidual, r.finalResidual, (int)r.converged);
+        }
+    }
+    if (no < nNonOrthe_) {
+        launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p);
+        launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
+    }
+    }
+
+    launch_phi_correct(G_, phiHbyA_.p, rAU_.p, p_.p, vfP_.p, refP_.p, gP_.p, phi_.p);
+    if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
+        launch_phi_divergence(G_, phiHbyA_.p, divTmp_.p);
+        debugScalar("div(phiHbyA)", divTmp_);
+        launch_phi_divergence(G_, phi_.p, divTmp_.p);
+        debugScalar("div(phi) after corr", divTmp_);
+    }
+    // SIMPLE: explicit pressure field relaxation before the velocity corrector
+    // (OpenFOAM p.relax(); the flux above uses the unrelaxed solved p).
+    if (steadyPRelax) launch_p_relax(G_, p_.p, pOldRelax_.p, relaxPe_);
+    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p);
+    launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
+    launch_update_u(G_, Hx_.p, Hy_.p, Hz_.p, rAU_.p, gP_.p, Ux_.p, Uy_.p, Uz_.p);
+    if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
+        debugScalar("p after solve", p_);
+        debugScalar("|gradP| comp", gP_);
+        debugVec3("U after project", Ux_, Uy_, Uz_);
+    }
+    launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
+                Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
+                phi_.p, ugx_.p, ugy_.p, ugz_.p);
+}
+
+void Simulation::turbulenceCorrect(bool finalOuter)
+{
+    G_ = buildGeomView();
+    const float dt = static_cast<float>(dt_);
+    gradUCompute();
+
+    if (model_ == 1) {
+        // 1. gradients and wall-cell omega
+        launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
+        launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
+        launch_omega_wall_cells(G_, bcOm_.p, k_.p, static_cast<float>(nu_), om_.p);
+        launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
+        launch_grad_scalar(G_, k_.p, kb_.p, gK_.p);
+        launch_grad_scalar(G_, om_.p, omb_.p, gOm_.p);
+
+        // 2. evaluate SST (uses lagged nut), then sources for omega
+        launch_divu_abs(G_, phi_.p, phiG_.p, divU_.p);
+        launch_sst_eval(G_, k_.p, om_.p, nut_.p, gU_.p, gK_.p, gOm_.p, static_cast<float>(nu_),
+                        nut2_.p, pk_.p, gamma_.p, beta_.p, alphaK_.p, alphaOmega_.p,
+                        pom_.p, bso_.p, bo_.p, crossDiff_.p, gbyNu_.p, f23_.p, sqrtS2_.p);
+        launch_sst_sources(G_, k_.p, om_.p, pk_.p, gamma_.p, beta_.p, pom_.p, bso_.p, bo_.p,
+                           crossDiff_.p, gbyNu_.p, divU_.p, srcK_.p, sinkK_.p, srcOm_.p, sinkOm_.p);
+
+        LduSolverParams prm;
+        prm.maxIter = opt_.maxIterTurb;
+        prm.tolerance = opt_.absTol;
+        prm.relTol = finalOuter ? turbFinalRelTol_ : turbRelTol_;
+
+        // 3. omega equation
+        launch_nu_plus_nut(alphaOmega_.p, nut_.p, static_cast<float>(nu_), diffCell_.p, nCells_);
+        GpuS sOm = gpuS(om_, omo_, omo2_, omb_, vfOm_, refOm_);
+        launch_scalar_assemble(G_, sOm, phi_.p, gOm_.p, diffCell_.p, nutB_.p, srcOm_.p, sinkOm_.p,
+                               dt, backward_, steady_ ? relaxOme_ : 1.0f,
+                               steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
+        launch_pin_omega_cells(G_, omWallCell_.p, k_.p, static_cast<float>(nu_),
+                               scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
+        ldu_->bicgstab(scView_, om_.p, scRhs_.p, prm);
+        launch_sst_bounds(G_, k_.p, om_.p, static_cast<float>(nu_), 1e-15f);
+        launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
+        launch_grad_scalar(G_, om_.p, omb_.p, gOm_.p);
+
+        // 4. k equation (sources use updated omega)
+        launch_k_sources(G_, k_.p, om_.p, gbyNu_.p, nut_.p, divU_.p, srcK_.p, sinkK_.p);
+        launch_nu_plus_nut(alphaK_.p, nut_.p, static_cast<float>(nu_), diffCell_.p, nCells_);
+        GpuS sK = gpuS(k_, ko_, ko2_, kb_, vfK_, refK_);
+        launch_scalar_assemble(G_, sK, phi_.p, gK_.p, diffCell_.p, nutB_.p, srcK_.p, sinkK_.p,
+                               dt, backward_, steady_ ? relaxKe_ : 1.0f,
+                               steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
+        ldu_->bicgstab(scView_, k_.p, scRhs_.p, prm);
+        launch_sst_bounds(G_, k_.p, om_.p, static_cast<float>(nu_), 1e-15f);
+        launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
+        launch_grad_scalar(G_, k_.p, kb_.p, gK_.p);
+        launch_grad_scalar(G_, om_.p, omb_.p, gOm_.p);
+
+        // 5. OpenFOAM correctNut(S2, F23) after both solves, with F23/S2 from BEFORE the solves
+        launch_nut_final(G_, k_.p, om_.p, f23_.p, sqrtS2_.p, 0.31f, 1.0f, nut2_.p);
+        std::swap(nut_, nut2_);
+        launch_nut_boundary(G_, bcNut_.p, nut_.p, nutB_.p);
+    } else if (model_ == 2 || model_ == 3) {
+        lesUpdate();
+    }
+}
+
+void Simulation::debugScalar(const char* name, const DBuf<float>& b)
+{
+    if (!opt_.verbose || (debugStep_ > 0 ? curStep_ != debugStep_ : curStep_ > 2)) return;
+    std::vector<float> h(b.n);
+    b.dl(h.data());
+    double mx = 0.0, mn = 1e300, sum = 0.0; int bad = 0;
+    for (float v : h) {
+        if (!std::isfinite(v)) { ++bad; continue; }
+        mx = std::max(mx, std::fabs((double)v)); mn = std::min(mn, std::fabs((double)v)); sum += v;
+    }
+    std::printf("    [%s] max|.|=%.4g min|.|=%.4g mean=%.4g bad=%d\n", name, mx, mn, sum / std::max<size_t>(1, h.size()), bad);
+}
+
+void Simulation::debugVec3(const char* name, const DBuf<float>& x, const DBuf<float>& y, const DBuf<float>& z)
+{
+    if (!opt_.verbose || (debugStep_ > 0 ? curStep_ != debugStep_ : curStep_ > 2)) return;
+    std::vector<float> hx(x.n), hy(y.n), hz(z.n);
+    x.dl(hx.data()); y.dl(hy.data()); z.dl(hz.data());
+    double mx = 0.0, sum = 0.0; int bad = 0;
+    for (size_t i = 0; i < hx.size(); ++i) {
+        const double u = std::sqrt((double)hx[i] * hx[i] + (double)hy[i] * hy[i] + (double)hz[i] * hz[i]);
+        if (!std::isfinite(u)) { ++bad; continue; }
+        mx = std::max(mx, u); sum += u;
+    }
+    std::printf("    [%s] max=%.4g mean=%.4g bad=%d\n", name, mx, sum / std::max<size_t>(1, hx.size()), bad);
+}
+
+void Simulation::computeForces(double& CL, double& CD, double& Cm)
+{
+    CL = CD = Cm = 0.0;
+    if (!force_.enabled || nBF_ <= 0) return;
+    G_ = buildGeomView();
+    gradUCompute();
+    launch_force_faces(G_, pb_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p,
+                       gU_.p, nuEff_.p, nutB_.p, static_cast<float>(nu_),
+                       static_cast<float>(rho_), cofR_.p, forceMask_.p, 0,
+                       fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p);
+    std::vector<int> mask;
+    std::vector<float> FX, FY, FZ, MX, MY, MZ;
+    launch_force_sum(fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p, nBF_, forceSum_.p);
+    float s6[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    forceSum_.dl(s6);
+    const double Fx = s6[0], Fy = s6[1], Fz = s6[2], Mx = s6[3], My = s6[4], Mz = s6[5];
+    const double u2 = force_.magUInf > 0.0 ? force_.magUInf : magUInf_;
+    const double q = 0.5 * force_.rhoInf * u2 * u2;
+    const double Aref = force_.Aref > 0.0 ? force_.Aref : 1.0;
+    const double lRef = force_.lRef > 0.0 ? force_.lRef : 1.0;
+    if (q > 0.0) {
+        CL = (Fx * force_.liftDir.x + Fy * force_.liftDir.y + Fz * force_.liftDir.z) / (q * Aref);
+        CD = (Fx * force_.dragDir.x + Fy * force_.dragDir.y + Fz * force_.dragDir.z) / (q * Aref);
+        Cm = (Mx * force_.pitchAxis.x + My * force_.pitchAxis.y + Mz * force_.pitchAxis.z) / (q * Aref * lRef);
+    }
+    // ---- per-patch force/moment split + face-level p CSV (env FVMCFD_PATCHFORCES=1) ----
+    if (std::getenv("FVMCFD_PATCHFORCES")) {
+        const std::string base = opt_.outJson.empty() ? std::string(".")
+            : std::filesystem::path(opt_.outJson).parent_path().string();
+        if (!base.empty()) std::filesystem::create_directories(base);
+        const std::string csv = base + "/patch_forces.csv";
+        std::ofstream pf(csv, curStep_ == 1 ? std::ios::out : std::ios::app);
+        if (curStep_ == 1)
+            pf << "step,t,patch,fx_p,fy_p,fz_p,mx_p,my_p,mz_p,fx_v,fy_v,fz_v,mx_v,my_v,mz_v\n";
+        const int nb = nBF_;
+        std::vector<double> Pv(6 * (size_t)nb), Vv(6 * (size_t)nb);
+        DBuf<int> maskAll;
+        maskAll.alloc(nb);
+        hipMemset(maskAll.p, 1, nb * sizeof(int));   // non-zero ints => include ALL boundary faces
+        for (int mode = 1; mode <= 2; ++mode) {
+            launch_force_faces(G_, pb_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p,
+                               gU_.p, nuEff_.p, nutB_.p, static_cast<float>(nu_),
+                               static_cast<float>(rho_), cofR_.p, maskAll.p, mode,
+                               fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p);
+            std::vector<float> hx(nb), hy(nb), hz(nb), hmx(nb), hmy(nb), hmz(nb);
+            fx_.dl(hx.data()); fy_.dl(hy.data()); fz_.dl(hz.data());
+            mx_.dl(hmx.data()); my_.dl(hmy.data()); mz_.dl(hmz.data());
+            std::vector<double>& dstv = (mode == 1 ? Pv : Vv);
+            for (int kk = 0; kk < nb; ++kk) {
+                double* d = &dstv[6 * (size_t)kk];
+                d[0] = hx[kk]; d[1] = hy[kk]; d[2] = hz[kk];
+                d[3] = hmx[kk]; d[4] = hmy[kk]; d[5] = hmz[kk];
+            }
+        }
+        const double tNow = steady_ ? startTime_ + static_cast<double>(curStep_) : startTime_ + curStep_ * dt_;
+        for (const auto& patch : fc_.mesh.patches) {
+            double fp[6] = {0, 0, 0, 0, 0, 0}, fv[6] = {0, 0, 0, 0, 0, 0};
+            for (int kk = 0; kk < patch.nFaces; ++kk) {
+                const int bf = patch.startFace - nInt_ + kk;
+                if (bf < 0 || bf >= nb) continue;
+                for (int j = 0; j < 6; ++j) { fp[j] += Pv[6 * (size_t)bf + j]; fv[j] += Vv[6 * (size_t)bf + j]; }
+            }
+            pf << curStep_ << "," << tNow << "," << patch.name;
+            for (int j = 0; j < 6; ++j) pf << "," << fp[j];
+            for (int j = 0; j < 6; ++j) pf << "," << fv[j];
+            pf << "\n";
+        }
+        if (curStep_ == steps_) {
+            std::vector<float> hpb(nb);
+            pb_.dl(hpb.data());
+            for (const auto& patch : fc_.mesh.patches) {
+                std::ofstream f(base + "/face_p_" + patch.name + ".csv");
+                f << "x,y,z,area,p,Sfx,Sfy,Sfz\n";
+                for (int kk = 0; kk < patch.nFaces; ++kk) {
+                    const int f2 = patch.startFace + kk;
+                    const int bf = f2 - nInt_;
+                    const Vec3& c = mg_.faceCentre[f2];
+                    const Vec3& S = mg_.faceArea[f2];
+                    f << c.x << "," << c.y << "," << c.z << "," << mg_.magSf[f2] << "," << hpb[bf]
+                      << "," << S.x << "," << S.y << "," << S.z << "\n";
+                }
+            }
+        }
+    }
+    if (opt_.verbose && curStep_ <= 30) {
+        for (int mode = 1; mode <= 2; ++mode) {
+            launch_force_faces(G_, pb_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p,
+                               gU_.p, nuEff_.p, nutB_.p, static_cast<float>(nu_),
+                               static_cast<float>(rho_), cofR_.p, forceMask_.p, mode,
+                               fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p);
+            launch_force_sum(fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p, nBF_, forceSum_.p);
+            float v6[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+            forceSum_.dl(v6);
+            const double a = v6[0], b = v6[1], c = v6[2];
+            const double lift = a * force_.liftDir.x + b * force_.liftDir.y + c * force_.liftDir.z;
+            const double drag = a * force_.dragDir.x + b * force_.dragDir.y + c * force_.dragDir.z;
+            std::printf("    [force %s] CL=%.5f CD=%.5f\n", mode == 1 ? "pressure" : "viscous",
+                        lift / (q * Aref), drag / (q * Aref));
+        }
+        // restore total arrays for the caller's series (not needed further; recomputed next step)
+    }
+}
+
+void Simulation::writeProfiles()
+{
+    if (nCells_ <= 0) return;
+    std::vector<float> hx(nCells_), hy(nCells_);
+    Ux_.dl(hx.data());
+    Uy_.dl(hy.data());
+    double xmin = 1e300, xmax = -1e300, ymin = 1e300, ymax = -1e300;
+    for (const auto& c : mg_.cellCentre) {
+        xmin = std::min(xmin, c.x); xmax = std::max(xmax, c.x);
+        ymin = std::min(ymin, c.y); ymax = std::max(ymax, c.y);
+    }
+    const double xmid = 0.5 * (xmin + xmax), ymid = 0.5 * (ymin + ymax);
+    std::map<long long, std::pair<double, int>> col, row;
+    for (int i = 0; i < nCells_; ++i) {
+        const Vec3& c = mg_.cellCentre[i];
+        const long long ky = std::llround(c.y / 1e-6);
+        const auto it = col.find(ky);
+        const double d = std::fabs(c.x - xmid);
+        if (it == col.end() || d < it->second.first) col[ky] = {d, i};
+        const long long kx = std::llround(c.x / 1e-6);
+        const auto it2 = row.find(kx);
+        const double d2 = std::fabs(c.y - ymid);
+        if (it2 == row.end() || d2 < it2->second.first) row[kx] = {d2, i};
+    }
+    const std::filesystem::path dir = std::filesystem::path(opt_.outJson).parent_path();
+    if (!dir.empty()) std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir / "profile_u.csv");
+        f << "y,u\n";
+        for (const auto& kv : col) {
+            const int i = kv.second.second;
+            f << mg_.cellCentre[i].y << "," << hx[i] << "\n";
+        }
+    }
+    {
+        std::ofstream f(dir / "profile_v.csv");
+        f << "x,v\n";
+        for (const auto& kv : row) {
+            const int i = kv.second.second;
+            f << mg_.cellCentre[i].x << "," << hy[i] << "\n";
+        }
+    }
+}
+
+// Writes the mesh in OpenFOAM ASCII polyMesh format (points/faces/owner/neighbour/boundary).
+void Simulation::writePolyMesh(const std::filesystem::path& dir)
+{
+    namespace fs = std::filesystem;
+    fs::create_directories(dir);
+    auto hdr = [](std::ofstream& f, const char* cls, const char* obj) {
+        f << "FoamFile\n{\n    version     2.0;\n    format      ascii;\n    class       " << cls
+          << ";\n    location    \"constant/polyMesh\";\n    object      " << obj << ";\n}\n\n";
+    };
+    const PolyMesh& m = fc_.mesh;
+    {
+        std::ofstream f(dir / "points");
+        hdr(f, "vectorField", "points");
+        f << m.points.size() << "\n(\n";
+        for (const auto& p : m.points) f << '(' << p.x << ' ' << p.y << ' ' << p.z << ")\n";
+        f << ")\n";
+    }
+    {
+        std::ofstream f(dir / "faces");
+        hdr(f, "faceList", "faces");
+        f << m.nFaces << "\n(\n";
+        for (int i = 0; i < m.nFaces; ++i) {
+            const int s = m.faceStart[i], e = m.faceStart[i + 1];
+            f << (e - s) << '(';
+            for (int k = s; k < e; ++k) f << m.faceVerts[k] << (k + 1 < e ? ' ' : ' ');
+            f << ")\n";
+        }
+        f << ")\n";
+    }
+    {
+        std::ofstream f(dir / "owner");
+        hdr(f, "labelList", "owner");
+        f << m.nFaces << "\n(\n";
+        for (int i = 0; i < m.nFaces; ++i) f << m.owner[i] << '\n';
+        f << ")\n";
+    }
+    {
+        std::ofstream f(dir / "neighbour");
+        hdr(f, "labelList", "neighbour");
+        f << m.nInternalFaces << "\n(\n";
+        for (int i = 0; i < m.nInternalFaces; ++i) f << m.neighbour[i] << '\n';
+        f << ")\n";
+    }
+    {
+        std::ofstream f(dir / "boundary");
+        hdr(f, "polyBoundaryMesh", "boundary");
+        f << m.patches.size() << "\n(\n";
+        for (const auto& P : m.patches) {
+            f << "    " << P.name << "\n    {\n        type            " << P.type
+              << ";\n        nFaces          " << P.nFaces << ";\n        startFace       "
+              << P.startFace << ";\n    }\n";
+        }
+        f << ")\n";
+    }
+}
+
+// Makes <dir> a self-contained restart case: copies system/ and constant dictionaries
+// from the source case and writes the polyMesh (fields are written per time by writeFields).
+void Simulation::prepareFieldsDir(const std::string& dir)
+{
+    namespace fs = std::filesystem;
+    const fs::path base(dir);
+    fs::create_directories(base);
+    std::error_code ec;
+    const fs::path src(fc_.caseDir);
+    bool same = false;
+    if (fs::exists(src, ec)) same = fs::equivalent(base, src, ec);
+    if (!same) {
+        for (const char* sub : {"system", "constant"}) {
+            const fs::path s = src / sub;
+            const fs::path d = base / sub;
+            fs::create_directories(d, ec);
+            if (fs::exists(s, ec)) {
+                for (const auto& e : fs::directory_iterator(s, ec)) {
+                    if (!e.is_regular_file()) continue;
+                    fs::copy_file(e.path(), d / e.path().filename(),
+                                  fs::copy_options::overwrite_existing, ec);
+                }
+            }
+        }
+        writePolyMesh(base / "constant" / "polyMesh");
+    }
+    fieldsPrepared_ = true;
+}
+
+// Writes an OpenFOAM-readable time directory (U, p, and k/omega/nut for SST). Boundary
+// entries keep the case's BC types; only the 'value' entries are replaced by the current
+// face values (freestreamValue/inletValue/refValue/... come from the case/CLI references).
+void Simulation::writeFields(const std::string& dir, double time)
+{
+    if (!fieldsPrepared_) prepareFieldsDir(dir);
+    char tbuf[32];
+    std::snprintf(tbuf, sizeof(tbuf), "%.6g", time);
+    const std::filesystem::path out = std::filesystem::path(dir) / tbuf;
+    std::filesystem::create_directories(out);
+    std::vector<float> ux(nCells_), uy(nCells_), uz(nCells_), pp(nCells_), kk, oo, nutv;
+    Ux_.dl(ux.data()); Uy_.dl(uy.data()); Uz_.dl(uz.data()); p_.dl(pp.data());
+    std::vector<float> ubx(nBF_), uby(nBF_), ubz(nBF_), pbv(nBF_), kbv, obv, nutbv;
+    Ubx_.dl(ubx.data()); Uby_.dl(uby.data()); Ubz_.dl(ubz.data()); pb_.dl(pbv.data());
+    std::vector<float> iux(nBF_), iuy(nBF_), iuz(nBF_), ip(nBF_), ik, io;
+    inUx_.dl(iux.data()); inUy_.dl(iuy.data()); inUz_.dl(iuz.data()); inP_.dl(ip.data());
+    if (model_ == 1) {
+        kk.resize(nCells_); oo.resize(nCells_);
+        kbv.resize(nBF_); obv.resize(nBF_);
+        ik.resize(nBF_); io.resize(nBF_);
+        k_.dl(kk.data()); om_.dl(oo.data());
+        kb_.dl(kbv.data()); omb_.dl(obv.data());
+        inK_.dl(ik.data()); inOm_.dl(io.data());
+    }
+    if (model_ >= 1) {
+        nutv.resize(nCells_); nutbv.resize(nBF_);
+        nut_.dl(nutv.data()); nutB_.dl(nutbv.data());
+    }
+    auto hdr = [&](std::ofstream& f, const char* cls, const char* obj, const char* dims) {
+        f << "FoamFile\n{\n    format ascii;\n    class " << cls << ";\n    location \"" << tbuf
+          << "\";\n    object " << obj << ";\n}\n\ndimensions " << dims << ";\n";
+    };
+    auto writeField = [&](const char* name, const FieldData& srcField, const char* cls, const char* dims,
+                          int nComp, const std::vector<float>& cellX, const std::vector<float>& cellY,
+                          const std::vector<float>& cellZ, const std::vector<float>& bX,
+                          const std::vector<float>& bY, const std::vector<float>& bZ,
+                          const std::vector<float>& rX, const std::vector<float>& rY,
+                          const std::vector<float>& rZ) {
+        const char* lt = nComp == 3 ? "vector" : "scalar";
+        std::ofstream f(out / name);
+        hdr(f, cls, name, dims);
+        f << "internalField nonuniform List<" << lt << "> " << nCells_ << "\n(\n";
+        if (nComp == 3) {
+            for (int i = 0; i < nCells_; ++i) f << '(' << cellX[i] << ' ' << cellY[i] << ' ' << cellZ[i] << ")\n";
+        } else {
+            for (int i = 0; i < nCells_; ++i) f << cellX[i] << '\n';
+        }
+        f << ");\nboundaryField\n{\n";
+        for (size_t pi = 0; pi < fc_.mesh.patches.size(); ++pi) {
+            const auto& P = fc_.mesh.patches[pi];
+            f << "    " << P.name << "\n    {\n";
+            const bool isPatchEmpty = lowerStr(P.type) == "empty";
+            if (isPatchEmpty) {
+                f << "        type empty;\n    }\n";
+                continue;
+            }
+            const PatchFieldData* pf = (pi < srcField.bc.size()) ? &srcField.bc[pi] : nullptr;
+            std::string type = pf ? pf->type : std::string();
+            if (type.empty() || lowerStr(type) == "empty") type = "zeroGradient";
+            f << "        type " << type << ";\n";
+            const int off = P.startFace - nInt_;
+            auto writeCur = [&](const char* key, const std::vector<float>& vx, const std::vector<float>& vy,
+                                const std::vector<float>& vz) {
+                f << "        " << key << " nonuniform List<" << lt << "> " << P.nFaces << "\n        (\n";
+                if (nComp == 3) {
+                    for (int k = 0; k < P.nFaces; ++k) {
+                        const int b = off + k;
+                        f << '(' << vx[b] << ' ' << vy[b] << ' ' << vz[b] << ")\n";
+                    }
+                } else {
+                    for (int k = 0; k < P.nFaces; ++k) f << vx[off + k] << '\n';
+                }
+                f << "        );\n";
+            };
+            auto writeOrig = [&](const char* key, const std::vector<double>& d) {
+                if (d.size() < static_cast<size_t>(P.nFaces) * nComp) return;
+                f << "        " << key << " nonuniform List<" << lt << "> " << P.nFaces << "\n        (\n";
+                if (nComp == 3) {
+                    for (int k = 0; k < P.nFaces; ++k) {
+                        f << '(' << d[static_cast<size_t>(k) * 3 + 0] << ' ' << d[static_cast<size_t>(k) * 3 + 1]
+                          << ' ' << d[static_cast<size_t>(k) * 3 + 2] << ")\n";
+                    }
+                } else {
+                    for (int k = 0; k < P.nFaces; ++k) f << d[static_cast<size_t>(k)] << '\n';
+                }
+                f << "        );\n";
+            };
+            const std::string ty = lowerStr(type);
+            // Reference value for freestream-type BCs: freestreamValue for U / p. For p the
+            // source file has no freestreamValue (the reference is its initial `value`, e.g.
+            // p=0), so it must be written explicitly or a restart would use the current p.
+            if (pf && !pf->freestreamValue.empty()) writeCur("freestreamValue", rX, rY, rZ);
+            else if (ty.find("freestream") != std::string::npos) writeCur("freestreamValue", rX, rY, rZ);
+            if (pf && !pf->inletValue.empty()) writeCur("inletValue", rX, rY, rZ);
+            if (pf && !pf->refValue.empty()) writeOrig("refValue", pf->refValue);
+            if (pf && !pf->refGrad.empty()) writeOrig("refGradient", pf->refGrad);
+            if (pf && !pf->valueFraction.empty()) writeOrig("valueFraction", pf->valueFraction);
+            const bool needsValue = (pf && !pf->value.empty()) || ty.find("fixedvalue") != std::string::npos ||
+                                    ty.find("movingwallvelocity") != std::string::npos ||
+                                    ty.find("freestream") != std::string::npos ||
+                                    ty.find("inletoutlet") != std::string::npos ||
+                                    ty.find("wallfunction") != std::string::npos;
+            if (needsValue) writeCur("value", bX, bY, bZ);
+            f << "    }\n";
+        }
+        f << "}\n";
+    };
+    std::vector<float> zero3(nBF_, 0.0f);
+    const FieldData emptyField;
+    writeField("U", fc_.U.present ? fc_.U : emptyField, "volVectorField", "[0 1 -1 0 0 0 0]", 3,
+               ux, uy, uz, ubx, uby, ubz, iux, iuy, iuz);
+    writeField("p", fc_.p.present ? fc_.p : emptyField, "volScalarField", "[0 2 -2 0 0 0 0]", 1,
+               pp, zero3, zero3, pbv, zero3, zero3, ip, zero3, zero3);
+    if (model_ == 1) {
+        writeField("k", fc_.k.present ? fc_.k : emptyField, "volScalarField", "[0 2 -2 0 0 0 0]", 1,
+                   kk, zero3, zero3, kbv, zero3, zero3, ik, zero3, zero3);
+        writeField("omega", fc_.omega.present ? fc_.omega : emptyField, "volScalarField", "[0 0 -1 0 0 0 0]", 1,
+                   oo, zero3, zero3, obv, zero3, zero3, io, zero3, zero3);
+    }
+    if (model_ >= 1) {
+        // SST and LES both write nut (LES has no k/omega transport equations).
+        writeField("nut", fc_.nut.present ? fc_.nut : emptyField, "volScalarField", "[0 2 -1 0 0 0 0]", 1,
+                   nutv, zero3, zero3, nutbv, zero3, zero3, zero3, zero3, zero3);
+    }
+    // phi (relative face flux): lets a restart continue with the exact pressure-corrected
+    // flux (OpenFOAM-style surfaceScalarField; internalField is what our reader uses).
+    {
+        std::vector<float> ph(nFaces_);
+        phi_.dl(ph.data());
+        std::ofstream f(out / "phi");
+        f << "FoamFile\n{\n    format ascii;\n    class surfaceScalarField;\n    location \"" << tbuf
+          << "\";\n    object phi;\n}\n\ndimensions [0 3 -1 0 0 0 0];\ninternalField nonuniform List<scalar> "
+          << nInt_ << "\n(\n";
+        for (int i = 0; i < nInt_; ++i) f << ph[i] << '\n';
+        f << ");\nboundaryField\n{\n";
+        for (const auto& P : fc_.mesh.patches) {
+            f << "    " << P.name << "\n    {\n";
+            if (lowerStr(P.type) == "empty") {
+                f << "        type empty;\n    }\n";
+                continue;
+            }
+            const int off = P.startFace - nInt_;
+            (void)off;
+            f << "        type calculated;\n        value nonuniform List<scalar> " << P.nFaces
+              << "\n        (\n";
+            // ph is the full face array (internal first, then boundary): index by mesh face.
+            for (int k = 0; k < P.nFaces; ++k) f << ph[P.startFace + k] << '\n';
+            f << "        );\n    }\n";
+        }
+        f << "}\n";
+    }
+}
+
+// Reads a surfaceScalarField 'phi' written by writeFields: internalField has nInternalFaces
+// values (OpenFOAM layout), boundaryField patches carry the boundary-face values. Returns
+// the full nFaces array (internal first, then patch faces in mesh order).
+static bool readSurfaceScalar(const std::string& path, const PolyMesh& mesh, std::vector<float>& out)
+{
+    std::ifstream f(path);
+    if (!f) return false;
+    std::stringstream ss;
+    ss << f.rdbuf();
+    const std::string s = ss.str();
+    const size_t i = s.find("internalField");
+    if (i == std::string::npos) return false;
+    out.assign(static_cast<size_t>(mesh.nFaces), 0.0f);
+    // internal field
+    {
+        const size_t lp = s.find('(', i);
+        if (lp == std::string::npos) return false;
+        std::istringstream is(s.substr(lp + 1));
+        double v;
+        int k = 0;
+        while (k < mesh.nInternalFaces && is >> v) out[static_cast<size_t>(k++)] = static_cast<float>(v);
+        if (k != mesh.nInternalFaces) return false;
+    }
+    // boundary patches: locate each patch block after boundaryField and read its value list
+    const size_t bf = s.find("boundaryField", i);
+    if (bf == std::string::npos) return false;
+    for (const auto& P : mesh.patches) {
+        const size_t np = s.find("\n    " + P.name + "\n", bf);
+        if (np == std::string::npos) continue;
+        const size_t lb = s.find('{', np);
+        const size_t le = s.find('}', lb);
+        if (lb == std::string::npos || le == std::string::npos) continue;
+        const std::string block = s.substr(lb, le - lb);
+        const int off = P.startFace;
+        const size_t vp = block.find("value");
+        if (vp == std::string::npos) continue;
+        const size_t nn = block.find("nonuniform", vp);
+        const size_t lpp = block.find('(', vp);
+        if (nn != std::string::npos && lpp != std::string::npos) {
+            std::istringstream is(block.substr(lpp + 1));
+            double v;
+            int k = 0;
+            while (k < P.nFaces && is >> v) out[static_cast<size_t>(off + k++)] = static_cast<float>(v);
+            if (k != P.nFaces) return false;
+        } else {
+            const size_t un = block.find("uniform", vp);
+            if (un == std::string::npos) continue;
+            std::istringstream is(block.substr(un + 7));
+            double v = 0.0;
+            if (!(is >> v)) return false;
+            for (int k = 0; k < P.nFaces; ++k) out[static_cast<size_t>(off + k)] = static_cast<float>(v);
+        }
+    }
+    return true;
+}
+
+// Reference-benchmark artifact rule: startup window, the omega-table ramp-end window,
+// and |CL|,|CD|,|Cm| > 5 isolated spikes. Used only to exclude samples from the summary.
+bool Simulation::isArtifactSample(double t, double cl, double cd, double cm) const
+{
+    // Steady mode: t is an iteration number (no time window / ramp-end artifacts).
+    if (steady_) return false;
+    // absolute startup window (t < 2e-3), as in the reference artifact_rule (a restarted
+    // run at a later time must not mark its first steps as startup artifacts)
+    if (t < 2e-3 - 1e-15) return true;
+    if (artifactRampTime_ > 0.0 && t >= artifactRampTime_ - 1e-12 &&
+        t <= artifactRampTime_ + 3.0 * dt_ + 1e-12) return true;
+    if (std::fabs(cl) > 5.0 || std::fabs(cd) > 5.0 || std::fabs(cm) > 5.0) return true;
+    return false;
+}
+
+void Simulation::writeJson()
+{
+    using nlohmann::json;
+    json j;
+    json meta;
+    meta["solver"] = "fvmcfd";
+    meta["case"] = opt_.caseDir;
+    meta["cells"] = nCells_;
+    meta["faces"] = nFaces_;
+    meta["turbulence"] = model_ == 1 ? "kOmegaSST" : (model_ == 2 ? "smagorinsky" : (model_ == 3 ? "wale" : "laminar"));
+    meta["motion"] = !motion_.enabled ? "none" : (motion_.mode == 2 ? "ramp" : (motion_.mode == 3 ? "sine" : (motion_.mode == 4 ? "constant" : "table")));
+    meta["U"] = magUInf_;
+    meta["k"] = kPeakUsed_ >= 0.0 ? kPeakUsed_ : opt_.kReduced;
+    meta["k_omega_leishman"] = (motion_.mode == 3 && motion_.alphaAmp > 0.0)
+                                   ? kPeakUsed_ / motion_.alphaAmp
+                                   : -1.0;
+    meta["alpha_mean_deg"] = opt_.alphaMeanDeg;
+    meta["alpha_amp_deg"] = opt_.alphaAmpDeg;
+    meta["dt"] = dt_;
+    meta["steps"] = steps_;
+    meta["start_time"] = startTime_;
+    meta["wall_seconds"] = totalWall_;
+    meta["ms_per_step"] = steps_ > 0 ? 1000.0 * totalWall_ / static_cast<double>(steps_) : 0.0;
+    meta["nu"] = nu_;
+    meta["rho"] = rho_;
+    meta["single_precision"] = true;
+    if (opt_.verbose) {
+        meta["nOuter"] = nOuter_;
+        meta["nCorrectors"] = nCorrectors_;
+        meta["scheme_divU"] = fc_.schemes.divU;
+        meta["scheme_ddt"] = fc_.schemes.ddt;
+    }
+    j["meta"] = meta;
+    j["columns"] = {"t", "alpha_deg", "CL", "CD", "Cm", "p_iters", "p_resid", "ms", "Co"};
+
+    json data = json::array();
+    json sT = json::array(), sA = json::array(), sCL = json::array(), sCD = json::array(),
+         sCm = json::array(), sCo = json::array();
+    std::vector<size_t> usable;
+    json artifactIdx = json::array();
+    for (size_t i = 0; i < series_.t.size(); ++i) {
+        data.push_back(json::array({series_.t[i], series_.alpha[i], series_.CL[i], series_.CD[i], series_.Cm[i],
+                                    series_.pIters[i], series_.pResid[i], series_.ms[i],
+                                    series_.Co.empty() ? 0.0 : series_.Co[i]}));
+        sT.push_back(series_.t[i]); sA.push_back(series_.alpha[i]);
+        sCL.push_back(series_.CL[i]); sCD.push_back(series_.CD[i]); sCm.push_back(series_.Cm[i]);
+        sCo.push_back(series_.Co.empty() ? 0.0 : series_.Co[i]);
+        if (isArtifactSample(series_.t[i], series_.CL[i], series_.CD[i], series_.Cm[i])) {
+            artifactIdx.push_back(i);
+        } else {
+            usable.push_back(i);
+        }
+    }
+    j["data"] = data;
+    j["series"] = json{{"t", sT}, {"alpha_deg", sA}, {"CL", sCL}, {"CD", sCD}, {"Cm", sCm}, {"Co", sCo}};
+    j["artifact_index"] = artifactIdx;
+    nArtifacts_ = static_cast<int>(artifactIdx.size());
+
+    // Summary statistics are computed on the USABLE samples only (artifacts excluded), in
+    // the same spirit as the reference benchmark's artifact_rule. For runs too short to
+    // contain a usable sample the summary falls back to all samples and says so.
+    const bool fallbackAll = usable.empty();
+    if (fallbackAll) {
+        usable.resize(series_.t.size());
+        for (size_t i = 0; i < usable.size(); ++i) usable[i] = i;
+    }
+    json sum;
+    double clMax = -1e300, alphaAtMax = 0.0;
+    double cdMax = 0.0, cmMin = 1e300, cmMax = -1e300, coMax = 0.0;
+    for (const size_t i : usable) {
+        if (series_.CL[i] > clMax) { clMax = series_.CL[i]; alphaAtMax = series_.alpha[i]; }
+        cdMax = std::max(cdMax, series_.CD[i]);
+        cmMin = std::min(cmMin, series_.Cm[i]);
+        cmMax = std::max(cmMax, series_.Cm[i]);
+        if (!series_.Co.empty()) coMax = std::max(coMax, series_.Co[i]);
+    }
+    const size_t lastU = usable.back();
+    sum["CL_max"] = series_.t.empty() ? 0.0 : clMax;
+    sum["alpha_at_CL_max_deg"] = alphaAtMax;
+    sum["CD_max"] = cdMax;
+    sum["Cm_min"] = cmMin;
+    sum["Cm_max"] = cmMax;
+    sum["CL_end"] = series_.CL.empty() ? 0.0 : series_.CL[lastU];
+    sum["CD_end"] = series_.CD.empty() ? 0.0 : series_.CD[lastU];
+    sum["Cm_end"] = series_.Cm.empty() ? 0.0 : series_.Cm[lastU];
+    sum["Co_max"] = coMax;
+    sum["n_samples"] = series_.t.size();
+    sum["n_usable"] = usable.size();
+    sum["n_artifacts"] = artifactIdx.size();
+    sum["summary_basis"] = fallbackAll ? "all (no usable sample)" : "usable (artifacts excluded)";
+    sum["is_full_history"] = artifactIdx.empty() || fallbackAll;
+    sum["window_start"] = series_.t.empty() ? 0.0 : series_.t[usable.front()];
+    sum["window_end"] = series_.t.empty() ? 0.0 : series_.t[usable.back()];
+    sum["note"] = "summary is computed on the artifact-filtered usable window, NOT the full time history; "
+                  "all samples remain in data/series, artifacts are listed in artifact_index, "
+                  "the unfiltered numbers are in summary_unfiltered";
+    sum["artifact_rule"] = steady_
+                               ? "none (steady: t = iteration number)"
+                               : "t<2e-3 | t in [t_ramp, t_ramp+3dt] | |CL|,|CD|,|Cm|>5";
+    // unfiltered (all-sample) summary, kept separately so nobody mistakes the filtered numbers
+    // for the full history
+    {
+        double clMaxAll = -1e300, alphaAll = 0.0, cdMaxAll = 0.0, cmMinAll = 1e300, cmMaxAll = -1e300;
+        for (size_t i = 0; i < series_.t.size(); ++i) {
+            if (series_.CL[i] > clMaxAll) { clMaxAll = series_.CL[i]; alphaAll = series_.alpha[i]; }
+            cdMaxAll = std::max(cdMaxAll, series_.CD[i]);
+            cmMinAll = std::min(cmMinAll, series_.Cm[i]);
+            cmMaxAll = std::max(cmMaxAll, series_.Cm[i]);
+        }
+        json unf;
+        unf["CL_max"] = series_.t.empty() ? 0.0 : clMaxAll;
+        unf["alpha_at_CL_max_deg"] = alphaAll;
+        unf["CD_max"] = cdMaxAll;
+        unf["Cm_min"] = cmMinAll;
+        unf["Cm_max"] = cmMaxAll;
+        unf["n_samples"] = series_.t.size();
+        unf["note"] = "unfiltered over all samples (includes startup/ramp artifacts)";
+        j["summary_unfiltered"] = unf;
+    }
+    // timing jitter self-check (per-step ms distribution)
+    if (!series_.ms.empty()) {
+        std::vector<double> v = series_.ms;
+        std::sort(v.begin(), v.end());
+        const double med = v.size() % 2 ? v[v.size() / 2] : 0.5 * (v[v.size() / 2 - 1] + v[v.size() / 2]);
+        const size_t i95 = std::min(v.size() - 1, static_cast<size_t>(std::ceil(0.95 * v.size())) - 1);
+        const double p95 = v[i95];
+        double mean = 0.0;
+        for (double x : series_.ms) mean += x;
+        mean /= static_cast<double>(series_.ms.size());
+        double var = 0.0;
+        for (double x : series_.ms) var += (x - mean) * (x - mean);
+        var /= static_cast<double>(series_.ms.size());
+        sum["ms_min"] = v.front();
+        sum["ms_median"] = med;
+        sum["ms_p95"] = p95;
+        sum["ms_max"] = v.back();
+        sum["ms_std"] = std::sqrt(var);
+        sum["jitter_ratio"] = med > 0.0 ? p95 / med : 0.0;
+        sum["jitter_suspect"] = (med > 0.0 && (p95 > 1.5 * med || v.back() > 3.0 * med));
+        sum["jitter_note"] = "jitter_ratio = ms_p95/ms_median; >1.5 or max>3*median suggests external GPU/CPU contention";
+    }
+    j["summary"] = sum;
+
+    if (!opt_.outJson.empty()) {
+        const std::filesystem::path p(opt_.outJson);
+        if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path());
+        std::ofstream f(opt_.outJson);
+        if (!f) throw std::runtime_error("cannot open output json: " + opt_.outJson);
+        f << j.dump(4) << "\n";
+    }
+}
+
+void Simulation::run()
+{
+    // Build host BCs once
+    BcHost bch = buildBcHost(fc_, nInt_, nFaces_, model_);
+    if (opt_.uInf >= 0.0) {
+        for (int i = 0; i < bch.nBF; ++i) {
+            if (bch.typeU[i] == BCU_FREESTREAM) {
+                bch.inUx[i] = static_cast<float>(opt_.uInf); bch.inUy[i] = 0.0f; bch.inUz[i] = 0.0f;
+            }
+        }
+    }
+    setupMeshAndFields(bch);
+
+    // initial geometry at t = startTime
+    const double theta0 = motion_.angleAt(startTime_);
+    prevTheta_ = theta0;
+    if (motion_.enabled) rotateTo(theta0);
+    // Restart: reconstruct the mesh flux of the PREVIOUS time step (average angle velocity
+    // over [startTime-dt, startTime], evaluated on the startTime geometry) so that the
+    // ddtCorr flux of the first restarted step matches a continuous run.
+    if (restartMode_ && motion_.enabled) {
+        meshVelocity(startTime_, motion_.angleAt(startTime_ - dt_));
+    } else {
+        meshVelocity(startTime_, theta0);
+    }
+
+    // initial boundary conditions + flux
+    bool havePhiFile = false;
+    if (restartMode_ && !opt_.uniformInit) {
+        std::vector<float> phiInit;
+        if (readSurfaceScalar(fc_.caseDir + "/" + fc_.timeName + "/phi", fc_.mesh, phiInit) &&
+            phiInit.size() == static_cast<size_t>(nFaces_)) {
+            phi_.up(phiInit);
+            havePhiFile = true;
+        }
+        if (opt_.verbose) {
+            std::printf("  [restart] phi file %s (havePhi=%d)\n",
+                        havePhiFile ? "loaded" : "missing/unparsable", (int)havePhiFile);
+        }
+    }
+    G_ = buildGeomView();
+    launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
+                Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
+                phi_.p, ugx_.p, ugy_.p, ugz_.p);
+    if (havePhiFile) {
+        // phi read from the written time directory is the previous step's pressure-corrected
+        // relative flux; keep it (exact continuation for stationary cases, and the ddtCorr
+        // reference for moving cases where the step-1 correctPhi rebuilds phi from U).
+    } else if (restartMode_) {
+        launch_phi_from_u(G_, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, phi_.p);
+        // A restart without a phi file: rebuild the corrected flux from U with the same
+        // pcorr projection the continuous run applies before each moving step.
+        correctPhiForMesh();
+    } else {
+        launch_phi_from_u(G_, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, phi_.p);
+        launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
+                    Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
+                    phi_.p, ugx_.p, ugy_.p, ugz_.p);
+        launch_phi_from_u(G_, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, phi_.p);
+    }
+    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p);
+    if (model_ == 1) {
+        launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
+        launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
+    }
+    gradientsAll(true);
+    updateNu();
+    launch_copy(phi_.p, phiOld_.p, nFaces_);
+    launch_copy(phiG_.p, phiGoldOld_.p, nFaces_);
+
+    const auto wallStart = Clock::now();
+    double lastStepMs = 0.0;
+
+    for (long long step = 1; step <= steps_; ++step) {
+        curStep_ = step;
+        const double tNew = steady_
+                                ? startTime_ + static_cast<double>(step)
+                                : startTime_ + static_cast<double>(step) * dt_;
+        const auto s0 = Clock::now();
+        {
+            float f = 1.0f;
+            if (relaxRampSteps_ > 0 && step <= relaxRampSteps_) {
+                const float tt = static_cast<float>(step) / static_cast<float>(relaxRampSteps_);
+                f = relaxRampStart_ + (1.0f - relaxRampStart_) * tt;
+            }
+            f *= relaxScale_;
+            relaxUe_ = relaxU_ * f; relaxPe_ = relaxP_ * f;
+            relaxKe_ = static_cast<float>(relaxK_) * f; relaxOme_ = static_cast<float>(relaxOm_) * f;
+            convUe_ = (step <= warmupUpwind_) ? 0 : convU_;
+            nNonOrthe_ = (step <= nonOrthDefer_) ? 0 : nNonOrth_;
+        }
+        double sMom = 0.0, sPress = 0.0, sTurb = 0.0, sCorr = 0.0, sForce = 0.0;
+        if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
+            std::vector<float> hx(nCells_), hy(nCells_), hz(nCells_), hp(nCells_);
+            Ux_.dl(hx.data()); Uy_.dl(hy.data()); Uz_.dl(hz.data()); p_.dl(hp.data());
+            double umax = 0.0, usum = 0.0, pmax = 0.0, psum = 0.0;
+            for (int i = 0; i < nCells_; ++i) {
+                const double u = std::sqrt((double)hx[i] * hx[i] + (double)hy[i] * hy[i] + (double)hz[i] * hz[i]);
+                umax = std::max(umax, u); usum += u;
+                pmax = std::max(pmax, std::fabs((double)hp[i])); psum += hp[i];
+            }
+            std::printf("  [state-before] max|U|=%.4g mean|U|=%.4g max|p|=%.4g mean-p=%.4g\n",
+                        umax, usum / nCells_, pmax, psum / nCells_);
+        }
+
+        // --- mesh motion to tNew ---
+        if (motion_.enabled) {
+            const double thetaNew = motion_.angleAt(tNew);
+            rotateTo(thetaNew);
+            meshVelocity(tNew, prevTheta_);
+            if (fc_.pimple.correctPhi && std::fabs(thetaNew - prevTheta_) > 1e-12) {
+                const auto tc0 = Clock::now();
+                correctPhiForMesh();
+                const double d = std::chrono::duration<double>(Clock::now() - tc0).count();
+                tCorr_ += d; sCorr += d;
+            }
+            prevTheta_ = thetaNew;
+        } else {
+            G_ = buildGeomView();
+            launch_fill(phiG_.p, 0.0f, nFaces_);
+            launch_fill(ugx_.p, 0.0f, nBF_); launch_fill(ugy_.p, 0.0f, nBF_); launch_fill(ugz_.p, 0.0f, nBF_);
+        }
+        G_ = buildGeomView();
+        // Keep the pressure-corrected relative flux phi from the previous time step
+        // (OpenFOAM does the same; it is corrected by the pressure equation, not
+        // re-interpolated from U).
+
+        for (int outer = 0; outer < nOuter_; ++outer) {
+            const bool finalOuter = (outer == nOuter_ - 1);
+            refreshBcs(tNew);
+            gradientsAll(true);
+            updateNu();
+            {
+                const auto t0 = Clock::now();
+                momentumSolve(finalOuter);
+                const double d = std::chrono::duration<double>(Clock::now() - t0).count();
+                tMom_ += d; sMom += d;
+            }
+            for (int c = 0; c < nCorrectors_; ++c) {
+                const auto t0 = Clock::now();
+                pressureCorrector(finalOuter, c == nCorrectors_ - 1);
+                const double d = std::chrono::duration<double>(Clock::now() - t0).count();
+                tPress_ += d; sPress += d;
+            }
+            if (finalOuter) {
+                const auto t0 = Clock::now();
+                turbulenceCorrect(true);
+                const double d = std::chrono::duration<double>(Clock::now() - t0).count();
+                tTurb_ += d; sTurb += d;
+            }
+        }
+
+        // --- robustness: non-finite detection + rollback (FVMCFD_ROLLBACK=1) ---
+        if (rollback_) {
+            bool finite = true;
+            {
+                std::vector<float> h(nCells_);
+                for (DBuf<float>* b : {&Ux_, &Uy_, &Uz_, &p_}) {
+                    b->dl(h.data());
+                    for (int i = 0; i < nCells_; ++i) if (!std::isfinite(h[i])) { finite = false; break; }
+                    if (!finite) break;
+                }
+                if (finite && model_ == 1) {
+                    for (DBuf<float>* b : {&k_, &om_}) {
+                        b->dl(h.data());
+                        for (int i = 0; i < nCells_; ++i) if (!std::isfinite(h[i])) { finite = false; break; }
+                        if (!finite) break;
+                    }
+                }
+            }
+            if (!finite) {
+                ++rollbackCount_;
+                if (haveBackup_ && relaxScale_ > 1e-3f) {
+                    launch_copy(bkUx_.p, Ux_.p, nCells_); launch_copy(bkUy_.p, Uy_.p, nCells_);
+                    launch_copy(bkUz_.p, Uz_.p, nCells_); launch_copy(bkp_.p, p_.p, nCells_);
+                    launch_copy(bkphi_.p, phi_.p, nFaces_);
+                    if (model_ == 1) { launch_copy(bkk_.p, k_.p, nCells_); launch_copy(bkom_.p, om_.p, nCells_); }
+                    relaxScale_ *= 0.5f;
+                    std::printf("[rollback] step %lld non-finite -> restored (count=%d), relaxScale=%.4f\n", step, rollbackCount_, relaxScale_);
+                    std::fflush(stdout);
+                    --step;
+                    continue;
+                }
+                std::printf("[rollback] step %lld non-finite, no usable backup -> stop (count=%d)\n", step, rollbackCount_);
+                break;
+            } else {
+                launch_copy(Ux_.p, bkUx_.p, nCells_); launch_copy(Uy_.p, bkUy_.p, nCells_);
+                launch_copy(Uz_.p, bkUz_.p, nCells_); launch_copy(p_.p, bkp_.p, nCells_);
+                launch_copy(phi_.p, bkphi_.p, nFaces_);
+                if (model_ == 1) { launch_copy(k_.p, bkk_.p, nCells_); launch_copy(om_.p, bkom_.p, nCells_); }
+                haveBackup_ = true;
+            }
+        }
+
+        // --- forces at tNew ---
+        double cl = 0.0, cd = 0.0, cm = 0.0;
+        {
+            const auto t0 = Clock::now();
+            computeForces(cl, cd, cm);
+            const double d = std::chrono::duration<double>(Clock::now() - t0).count();
+            tForce_ += d; sForce += d;
+        }
+
+        // --- remember the flux at the new time level for ddtCorr ---
+        launch_copy(phi_.p, phiOld_.p, nFaces_);
+        launch_copy(phiG_.p, phiGoldOld_.p, nFaces_);
+
+        // --- shift old-time fields ---
+        {
+            launch_copy(Uox_.p, Uo2x_.p, nCells_); launch_copy(Uoy_.p, Uo2y_.p, nCells_); launch_copy(Uoz_.p, Uo2z_.p, nCells_);
+            launch_copy(Ux_.p, Uox_.p, nCells_); launch_copy(Uy_.p, Uoy_.p, nCells_); launch_copy(Uz_.p, Uoz_.p, nCells_);
+            if (model_ == 1) {
+                launch_copy(ko_.p, ko2_.p, nCells_); launch_copy(k_.p, ko_.p, nCells_);
+                launch_copy(omo_.p, omo2_.p, nCells_); launch_copy(om_.p, omo_.p, nCells_);
+            }
+        }
+
+        const double alphaDeg = baseAlphaDeg_ +
+            (motion_.enabled ? motion_.angleAt(tNew) * 180.0 / kPi : 0.0);
+        float coMax = 0.0f;
+        if (!steady_) {
+            launch_courant_max(G_, phi_.p, static_cast<float>(dt_), coSum_.p);
+            coSum_.dl(&coMax);
+        }
+        series_.t.push_back(tNew);
+        series_.alpha.push_back(alphaDeg);
+        series_.CL.push_back(cl);
+        series_.CD.push_back(cd);
+        series_.Cm.push_back(cm);
+        series_.pIters.push_back(lastPIters_);
+        series_.pResid.push_back(lastPRelResid_);
+        series_.Co.push_back((double)coMax);
+
+        hipCheck(hipDeviceSynchronize(), "sync");
+        if (opt_.verbose && curStep_ <= 3) {
+            std::vector<float> hx(nCells_), hy(nCells_), hz(nCells_), hp(nCells_);
+            Ux_.dl(hx.data()); Uy_.dl(hy.data()); Uz_.dl(hz.data()); p_.dl(hp.data());
+            double umax = 0.0, pmax = 0.0, usum = 0.0;
+            for (int i = 0; i < nCells_; ++i) {
+                const double u = std::sqrt((double)hx[i] * hx[i] + (double)hy[i] * hy[i] + (double)hz[i] * hz[i]);
+                umax = std::max(umax, u); usum += u; pmax = std::max(pmax, std::fabs((double)hp[i]));
+            }
+            std::printf("  [state] max|U|=%.4g mean|U|=%.4g max|p|=%.4g\n", umax, usum / nCells_, pmax);
+        }
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - s0).count();
+        lastStepMs = ms;
+        series_.ms.push_back(ms);
+
+        if (!opt_.quiet && (opt_.printEvery > 0) && (step % opt_.printEvery == 0 || step == steps_)) {
+            if (steady_) {
+                std::printf("iter %lld/%lld  alpha=%.4f  CL=%.5f  CD=%.5f  Cm=%.5f  pIt=%d  %.2f ms\n",
+                            step, steps_, alphaDeg, cl, cd, cm, lastPIters_, ms);
+            } else {
+                std::printf("step %lld/%lld  t=%.6g  alpha=%.4f  CL=%.5f  CD=%.5f  Cm=%.5f  pIt=%d  %.2f ms\n",
+                            step, steps_, tNew, alphaDeg, cl, cd, cm, lastPIters_, ms);
+            }
+            if (opt_.verbose) {
+                std::printf("  [step-timing] mom=%.2f press=%.2f turb=%.2f correctPhi=%.2f force=%.2f (ms)\n",
+                            1000.0 * sMom, 1000.0 * sPress, 1000.0 * sTurb, 1000.0 * sCorr, 1000.0 * sForce);
+            }
+            std::fflush(stdout);
+        }
+        if (!opt_.fieldsDir.empty() && opt_.writeFieldsEvery > 0 && step % opt_.writeFieldsEvery == 0) {
+            writeFields(opt_.fieldsDir, tNew);
+        }
+    }
+
+    totalWall_ = std::chrono::duration<double>(Clock::now() - wallStart).count();
+    if (opt_.verbose && nCells_ > 0) {
+        G_ = buildGeomView();
+        launch_phi_divergence(G_, phi_.p, divTmp_.p);
+        std::vector<float> h(nCells_);
+        divTmp_.dl(h.data());
+        double mx = 0.0, sum = 0.0; int bad = 0;
+        for (float v : h) {
+            if (!std::isfinite(v)) { ++bad; continue; }
+            mx = std::max(mx, std::fabs((double)v));
+            sum += (double)v;
+        }
+        std::printf("  [audit] final max|sum(phi)|=%.4g mean=%.4g bad=%d\n", mx, sum / nCells_, bad);
+    }
+    if (!opt_.fieldsDir.empty() && !(opt_.writeFieldsEvery > 0 && steps_ % opt_.writeFieldsEvery == 0)) {
+        writeFields(opt_.fieldsDir, steady_ ? startTime_ + static_cast<double>(steps_)
+                                            : startTime_ + steps_ * dt_);
+    }
+    if (opt_.writeProfiles) writeProfiles();
+    writeJson();
+    if (!opt_.quiet) {
+        std::printf("fvmcfd: done in %.3f s (%.2f ms/step), wrote %s\n",
+                    totalWall_, steps_ > 0 ? 1000.0 * totalWall_ / static_cast<double>(steps_) : 0.0,
+                    opt_.outJson.c_str());
+        if (opt_.verbose) {
+            std::printf("fvmcfd timing (ms/step): momentum=%.2f pressure=%.2f turb=%.2f correctPhi=%.2f force=%.2f other=%.2f\n",
+                        1000.0 * tMom_ / steps_, 1000.0 * tPress_ / steps_, 1000.0 * tTurb_ / steps_,
+                        1000.0 * tCorr_ / steps_, 1000.0 * tForce_ / steps_,
+                        1000.0 * (totalWall_ - tMom_ - tPress_ - tTurb_ - tCorr_ - tForce_) / steps_);
+        }
+    }
+}
+
+}  // namespace
+
+void runSimulation(const FoamCase& fc, const RunOptions& opt)
+{
+    if (opt.device < 0) throw std::runtime_error("invalid device index");
+    hipCheck(hipSetDevice(opt.device), "hipSetDevice");
+    Simulation sim(fc, opt);
+    sim.run();
+    hipCheck(hipDeviceSynchronize(), "final sync");
+}
+
+void printDeviceInfo()
+{
+    int count = 0;
+    hipError_t e = hipGetDeviceCount(&count);
+    if (e != hipSuccess) {
+        std::printf("HIP error: %s\n", hipGetErrorString(e));
+        return;
+    }
+    std::printf("HIP devices: %d\n", count);
+    for (int d = 0; d < count; ++d) {
+        hipDeviceProp_t p{};
+        if (hipGetDeviceProperties(&p, d) != hipSuccess) continue;
+        std::printf("  [%d] %s | gfx%d%d | CUs=%d | global=%.2f GB | arch=%s\n",
+                    d, p.name, p.major, p.minor, p.multiProcessorCount,
+                    p.totalGlobalMem / (1024.0 * 1024.0 * 1024.0), p.gcnArchName);
+    }
+}
+
+}  // namespace fvmcfd

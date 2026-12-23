@@ -1,0 +1,42 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       polyBoundaryMesh;
+    location    "constant/polyMesh";
+    object      boundary;
+}
+
+5
+(
+    wallLeft
+    {
+        type wall;
+        nFaces 80;
+        startFace 2464;
+    }
+    wallRight
+    {
+        type wall;
+        nFaces 80;
+        startFace 2544;
+    }
+    wallBottom
+    {
+        type wall;
+        nFaces 16;
+        startFace 2624;
+    }
+    top
+    {
+        type patch;
+        nFaces 16;
+        startFace 2640;
+    }
+    frontAndBack
+    {
+        type empty;
+        nFaces 2560;
+        startFace 2656;
+    }
+)

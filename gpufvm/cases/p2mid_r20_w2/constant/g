@@ -1,0 +1,9 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       uniformDimensionedVectorField;
+    object      g;
+}
+dimensions      [0 1 -2 0 0 0 0];
+value           (0 -9.81 0);   // 全量 g 在子午面内 (口径对表见报告)

@@ -1,0 +1,45 @@
+/*---------------------------------------------------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+/*   Windows 32 and 64 bit porting by blueCAPE: http://www.bluecape.com.pt   *\
+|  Based on Windows porting (2.0.x v4) by Symscape: http://www.symscape.com   |
+\*---------------------------------------------------------------------------*/
+Build  : 12-8e8552546d20
+Exec   : setFields
+Date   : Dec 22 2026
+Time   : 15:43:58
+Host   : "WIN-20260923RFE"
+PID    : 19696
+I/O    : uncollated
+Case   : D:/_c_offload/default-workspace/fleet3/work/lagrangian/gpufvm/probe/fo6dof
+nProcs : 1
+SigFpe : Enabling floating point exception trapping (FOAM_SIGFPE).
+fileModificationChecking : Monitoring run-time modified files using timeStampMaster (fileModificationSkew 10)
+allowSystemOperations : Allowing user-supplied system call operations
+
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+Create time
+
+Create mesh for time = 0
+
+Reading "setFieldsDict"
+
+Setting field default values
+    Setting internal values of volScalarField alpha.water
+--> FOAM Warning : 
+    From function const Foam::HashTable<Foam::List<int>, Foam::word>& Foam::polyBoundaryMesh::groupPatchIndices() const
+    in file meshes/polyMesh/polyBoundaryMesh/polyBoundaryMesh.C at line 506
+    Removing patchGroup 'internal' which clashes with patch 3 of the same name.
+
+Setting field region values
+    Adding cells with center within boxes 1((-100 -100 -100) (100 100 0.5368))
+    Setting internal values of volScalarField alpha.water
+    Adding cells with center within boxes 1((0.7 0.8 -100) (100 100 0.651))
+    Setting internal values of volScalarField alpha.water
+
+End
+

@@ -1,0 +1,33 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      physicalProperties.water;
+}
+
+viscosityModel  muPhiGammaVoFDST;
+muPhiGammaVoFDSTCoeffs
+{
+    nuC      1.5e-05;
+    phiMax   0.64;
+    q        2;
+    phi0     0;
+    nuL      1e-05;
+    tau0     6.782334e-03;   // tau_y/rho = 8.6/1268
+    kHB      1.025237e-03;   // mu0/rho = 1.3/1268
+    nHB      1.0;
+    nuMax    0.03;
+    srMin    0.05;
+    diagEvery 200;
+    jumpSwitch    on;
+    jumpTrigger   stress;
+    sigmaC        21.5;     // 剪切域门 (对表换算 κ·tau_y, 报告§)
+    jumpRatio     6.2;     // FIT3 jump
+    gammaOffRatio 0.85;  // Stage-1 迟滞 0.85
+    tauLambda     2.5;     // Stage-1 T_d 带
+    relaxFactor   0.2;
+    gammaCTablePhi (0.1 0.9);
+    gammaCTableLn  (1e9 1e9);   // rate 支闲置 (stress 触发)
+}
+rho              1268;
