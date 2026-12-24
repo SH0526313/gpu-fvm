@@ -200,6 +200,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **ami-review 修复（2026-12-24）**：按只读审码修：P0-2 A 行权重改为 O/areaA、B 行 O/areaB，去掉强制行和=1 的再归一（coverage 保留，实测 [0.9848,1.0030]）；FVMCFD_AMI_DEBUG 打印 coverage，FVMCFD_AMI_FAIL_IF_PARTIAL=1 时 partial 报错；bbox 改用 polyB 顶点 bbox（原 sqrt(area) 会漏重叠）；面积阈值改相对 1e-12·areaA。P0-3：每行存旋转描述符 amiRotAxis/amiRotAngle，向量 exchange 对目标矢量 R(∓θ) 旋转（A 行 −θ、B 行 +θ）。P1-2：exchange 按 field BC 类型逐面门控（bc 数组是 device 指针，需 dl 到 host 再判断）。P1-6 mapNutBc 加 cyclicami；P1-5 correctPhiForMesh pcv 纳入 BCP_AMI。验：AMI 导热 [0.1894,0.4805,0.7154,0.9148] vs rotcyc 参考 [0.186,0.471,0.709,0.913]；regression + check_rotcyc PASS。**未做**：P0-1 两侧通量守恒映射（phi 用对面加权覆盖）、P1-1 按距离加权的 conductance、P1-3 缺省 transformType 推断与共面/法向校验、P2 性能（exchange 仍 host 循环）。
 
+
+**AMI 通量守恒映射（2026-12-24，审码 P0-1）**：新 `amiConservePhi()` 在每次 `launch_phi_correct` 之后（pressureCorrector、correctPhiForMesh）把低索引 patch（A）的 AMI 面 φ 用 B 侧守恒映射覆写：`φ_A,i = −Σ_j w_B(j→i)·φ_B,j`（w_B = O_ij/areaB_j）；`FVMCFD_AMI_DEBUG` 打印 sumA/sumB/sum。测：径向流入 AMI 界面案例 200 步 → sumA=0.007804、sumB=−0.007804、sum≈4.6e−9（理论 Q≈7.85e−3）✓。回归 + check_rotcyc PASS。**仍剩**：P1-1 距离加权 conductance、P1-3 缺省 transformType 推断/共面检查、P2 性能（exchange host 循环）、P2-1 凹多边形裁剪。
+
 ## 3. 命令行
 
 ```

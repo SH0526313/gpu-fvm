@@ -453,6 +453,7 @@ private:
     bool haveFaceRot_ = false;
     bool amiOn_ = false;
     std::vector<int> amiBfs_;
+    std::vector<std::pair<int, int>> amiPatchPairs_;
     DBuf<float> sfx_, sfy_, sfz_, kx_, ky_, kz_;
     DBuf<float> magSf_, delta_, w_, mask_, V_, wallDist_, lesDelta_;
     DBuf<float> phiG_, ugx_, ugy_, ugz_;
@@ -552,6 +553,7 @@ private:
     void rotateTo(double theta);
     void translateTo(double t);
     void updateRotDescriptors(double thetaMesh, double t);
+    void amiConservePhi();
     void amiExchangeScalar(DBuf<float>& cellFld, DBuf<float>& inRef, const int* bc, int amiCode);
     void amiExchangeVector(DBuf<float>& cellUx, DBuf<float>& cellUy, DBuf<float>& cellUz,
                            DBuf<float>& irx, DBuf<float>& iry, DBuf<float>& irz,
@@ -1129,6 +1131,15 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
                 fc_.mesh.amiRowPtr[static_cast<size_t>(f + 1)] > fc_.mesh.amiRowPtr[static_cast<size_t>(f)])
                 amiBfs_.push_back(bf);
         }
+        for (size_t i = 0; i < fc_.mesh.patches.size(); ++i) {
+            const auto& pi = fc_.mesh.patches[i];
+            if (pi.type != "cyclicAMI" || pi.neighbourPatch.empty()) continue;
+            for (size_t j = i + 1; j < fc_.mesh.patches.size(); ++j) {
+                if (fc_.mesh.patches[j].name == pi.neighbourPatch &&
+                    fc_.mesh.patches[j].type == "cyclicAMI")
+                    amiPatchPairs_.emplace_back(static_cast<int>(i), static_cast<int>(j));
+            }
+        }
     }
     upD(wallDist_, g.wallDistance); upD(lesDelta_, lesDelta);
     mask_.up(mask);
@@ -1401,6 +1412,7 @@ void Simulation::correctPhiForMesh()
     }
     launch_phi_correct(G_, phiHbyA_.p, rAU_.p, pcorr_.p, pcorrVf_.p, pcorrZero_.p, gP_.p, phi_.p);
     launch_phi_sub_mesh(G_, phi_.p, phiG_.p);
+    if (amiOn_) amiConservePhi();
     if (comp_) launch_mul_arr(nFaces_, phi_.p, rhof_.p, phi_.p);
     if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
         launch_phi_divergence(G_, phi_.p, divTmp_.p);
@@ -1574,6 +1586,44 @@ void Simulation::applyBcU(DBuf<int>& bc, DBuf<float>& inUx, DBuf<float>& inUy, D
     }
 }
 
+void Simulation::amiConservePhi()
+{
+    if (!amiOn_ || amiPatchPairs_.empty()) return;
+    std::vector<float> hp(static_cast<size_t>(nFaces_));
+    phi_.dl(hp.data());
+    for (const auto& pr : amiPatchPairs_) {
+        const auto& PA = fc_.mesh.patches[static_cast<size_t>(pr.first)];
+        const auto& PB = fc_.mesh.patches[static_cast<size_t>(pr.second)];
+        std::vector<double> acc(static_cast<size_t>(PA.nFaces), 0.0);
+        // overwrite the (lower-index) A-side flux from the B-side fluxes so that the
+        // total flux through the interface is conserved (weights = overlap/areaB)
+        for (int k = 0; k < PB.nFaces; ++k) {
+            const int fb = PB.startFace + k;
+            const int b = fc_.mesh.amiRowPtr[static_cast<size_t>(fb)];
+            const int e = fc_.mesh.amiRowPtr[static_cast<size_t>(fb + 1)];
+            const double phib = hp[static_cast<size_t>(fb)];
+            for (int idx = b; idx < e; ++idx) {
+                const int fa = fc_.mesh.amiCol[static_cast<size_t>(idx)];
+                acc[static_cast<size_t>(fa - PA.startFace)] -= static_cast<double>(fc_.mesh.amiW[static_cast<size_t>(idx)]) * phib;
+            }
+        }
+        for (int k = 0; k < PA.nFaces; ++k) hp[static_cast<size_t>(PA.startFace + k)] = static_cast<float>(acc[static_cast<size_t>(k)]);
+    }
+    phi_.up(hp);
+    if (std::getenv("FVMCFD_AMI_DEBUG")) {
+        std::vector<float> hq(static_cast<size_t>(nFaces_));
+        phi_.dl(hq.data());
+        for (const auto& pr : amiPatchPairs_) {
+            const auto& PA = fc_.mesh.patches[static_cast<size_t>(pr.first)];
+            const auto& PB = fc_.mesh.patches[static_cast<size_t>(pr.second)];
+            double sA = 0.0, sB = 0.0;
+            for (int k = 0; k < PA.nFaces; ++k) sA += hq[static_cast<size_t>(PA.startFace + k)];
+            for (int k = 0; k < PB.nFaces; ++k) sB += hq[static_cast<size_t>(PB.startFace + k)];
+            std::printf("[ami] conserve A=%s B=%s sumA=%.4g sumB=%.4g sum=%.4g\n", PA.name.c_str(), PB.name.c_str(), sA, sB, sA + sB);
+        }
+    }
+}
+
 void Simulation::momentumSolve(bool finalOuter)
 {
     G_ = buildGeomView();
@@ -1724,6 +1774,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     }
 
     launch_phi_correct(G_, phiHbyA_.p, comp_ ? rAUeff_.p : rAU_.p, p_.p, vfP_.p, refP_.p, gP_.p, phi_.p);
+    if (amiOn_) amiConservePhi();
     if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
         launch_phi_divergence(G_, phiHbyA_.p, divTmp_.p);
         debugScalar("div(phiHbyA)", divTmp_);
