@@ -219,6 +219,9 @@ struct FoamCase {
     ForceSettings force;
     FieldData T;            // optional passive/energy scalar T
     double alphaT = 0.0;     // diffusivity from constant/temperatureProperties (alpha)
+    // ideal-gas thermo (constant/thermophysicalProperties): rho = (p + pAbs)/(R*T)
+    bool haveThermo = false;
+    double Rgas = 287.05, Cp = 1004.5, pAbs = 1e5;
     std::vector<MomentumSourceSettings> sources;
     std::vector<PorousSourceSettings> porous;
     std::vector<FanSourceSettings> fan;

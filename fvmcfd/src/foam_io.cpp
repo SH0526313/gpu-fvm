@@ -1,5 +1,6 @@
 // fvmcfd - OpenFOAM case reader: ASCII polyMesh, volFields, system/constant dicts
 // language: C++17; host build (MSVC / GCC), no third-party dependencies
+#include <functional>
 #include "fvmcfd/foam_io.hpp"
 #include "fvmcfd/vof_io.hpp"
 
@@ -1717,6 +1718,23 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
     {
         const Dict d = read_dict_file(constantDir + "/temperatureProperties", false);
         if (const DictNode* v = find_exact(d, "alpha")) c.alphaT = node_scalar(*v, "temperatureProperties");
+    }
+    {
+        const Dict d = read_dict_file(constantDir + "/thermophysicalProperties", false);
+        // flat or nested: accept R, Cp, molWeight (R = 8314.46/molWeight) anywhere in the tree
+        std::function<const DictNode*(const Dict&, const char*)> findAny = [&](const Dict& dd, const char* key) -> const DictNode* {
+            for (const DictNode& n : dd) {
+                if (!n.isDict && n.key == key) return &n;
+                if (n.isDict) { if (const DictNode* r = findAny(n.sub, key)) return r; }
+            }
+            return nullptr;
+        };
+        if (const DictNode* v = findAny(d, "R")) { c.Rgas = node_scalar(*v, "thermophysicalProperties"); c.haveThermo = true; }
+        if (const DictNode* v = findAny(d, "Cp")) c.Cp = node_scalar(*v, "thermophysicalProperties");
+        if (const DictNode* v = findAny(d, "pAbs")) c.pAbs = node_scalar(*v, "thermophysicalProperties");
+        if (!c.haveThermo) {
+            if (const DictNode* v = findAny(d, "molWeight")) { c.Rgas = 8314.462618 / node_scalar(*v, "thermophysicalProperties"); c.haveThermo = true; }
+        }
     }
 
     // constant/fvOptions: minimal box momentum source subset

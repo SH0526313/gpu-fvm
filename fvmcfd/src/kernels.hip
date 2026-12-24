@@ -1523,4 +1523,17 @@ void launch_fan_projection(const int* fanOff, const int* fanIdx, const double* f
     k_fan_projection<<<nFan, 256>>>(fanOff, fanIdx, fanVol, Ux, Uy, Uz, axes, nFan, out);
 }
 
+
+__global__ void k_thermo_rho(GpuGeom G, const float* p, const float* T, float pAbs, float Rgas, float* rho)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    rho[P] = (p[P] + pAbs) / (Rgas * fmaxf(T[P], 1e-6f));
+}
+
+void launch_thermo_rho(const GpuGeom& G, const float* p, const float* T, float pAbs, float Rgas, float* rho)
+{
+    k_thermo_rho<<<gridFor(G.nCells), kBlock>>>(G, p, T, pAbs, Rgas, rho);
+}
+
 }  // namespace fvmcfd

@@ -111,6 +111,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **回归测试（2026-12-24）**：`python tools/regression.py --exe build\fvmcfd.exe` —— 跑 2 个参考案例（cavity_re100 20 步、cavity_of 50 步），把 JSON 的 t/alpha_deg/CL/CD/Cm 系列与 `tests/baselines/*.json` 对比（默认 tol 1e-9，逐元素 max abs diff）。`--update` 用当前 exe 重写基线。
 
+
+**理想气体 thermo 雏形（2026-12-24）**：读 `constant/thermophysicalProperties`（`R` / `molWeight`（R=8314.462618/molWeight）/ `Cp` / `pAbs`，支持嵌套字典任意层）。每步在 T 求解后算 `rho = (p + pAbs)/(R·T)` 存 `rhoThermo_`，`--fields-dir` 写 `rho`（`[1 -3 0 0 0 0 0]`）。测试：频道 case T 壁 290/310、R 287.05、pAbs 1e5 → rho ≈ 1.1905（=1e5/(287.05·292.57)）✓。注：rho 目前是诊断量（未进入动量/压力方程），可压耦合（变 ρ 压力方程、压力功、状态方程比例）待做。
+
 ## 3. 命令行
 
 ```

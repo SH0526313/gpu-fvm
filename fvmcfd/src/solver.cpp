@@ -432,6 +432,7 @@ private:
     DBuf<float> Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, inUx_, inUy_, inUz_;
     DBuf<int> bcU_, bcP_, bcK_, bcOm_, bcNut_, forceMask_;
     DBuf<int> bcT_;
+    DBuf<float> rhoThermo_;
     DBuf<float> inT_, T_, To_, To2_, Tb_, vfT_, refT_, gT_, alphaCell_, alphaB_, srcT_, sinkT_;
     bool haveT_ = false;
     DBuf<float> inP_, inK_, inOm_;
@@ -1102,6 +1103,7 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
         launch_fill(alphaCell_.p, static_cast<float>(fc_.alphaT), nCells_);
         launch_fill(alphaB_.p, static_cast<float>(fc_.alphaT), nBF_);
     }
+    if (fc_.haveThermo) rhoThermo_.alloc(nCells_, true);
 
     gU_.alloc(9ULL * nCells_, true); gP_.alloc(3ULL * nCells_, true);
     gK_.alloc(3ULL * nCells_, true); gOm_.alloc(3ULL * nCells_, true);
@@ -1811,6 +1813,8 @@ void Simulation::writeFields(const std::string& dir, double time)
         Tv.resize(nCells_); Tbv.resize(nBF_); iTv.resize(nBF_);
         T_.dl(Tv.data()); Tb_.dl(Tbv.data()); inT_.dl(iTv.data());
     }
+    std::vector<float> rhov;
+    if (fc_.haveThermo) { rhov.resize(nCells_); rhoThermo_.dl(rhov.data()); }
     auto hdr = [&](std::ofstream& f, const char* cls, const char* obj, const char* dims) {
         f << "FoamFile\n{\n    format ascii;\n    class " << cls << ";\n    location \"" << tbuf
           << "\";\n    object " << obj << ";\n}\n\ndimensions " << dims << ";\n";
@@ -1910,6 +1914,10 @@ void Simulation::writeFields(const std::string& dir, double time)
     if (haveT_) {
         writeField("T", fc_.T.present ? fc_.T : emptyField, "volScalarField", "[0 0 0 1 0 0 0 0]", 1,
                    Tv, zero3, zero3, Tbv, zero3, zero3, iTv, zero3, zero3);
+    }
+    if (fc_.haveThermo) {
+        writeField("rho", fc_.T.present ? fc_.T : emptyField, "volScalarField", "[1 -3 0 0 0 0 0]", 1,
+                   rhov, zero3, zero3, Tbv, zero3, zero3, iTv, zero3, zero3);
     }
     // phi (relative face flux): lets a restart continue with the exact pressure-corrected
     // flux (OpenFOAM-style surfaceScalarField; internalField is what our reader uses).
@@ -2324,6 +2332,9 @@ void Simulation::run()
             }
         }
 
+        if (fc_.haveThermo && haveT_) {
+            launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas), rhoThermo_.p);
+        }
         if (haveT_) {
             launch_bc_scalar(G_, bcT_.p, inT_.p, T_.p, Tb_.p, vfT_.p, refT_.p, phi_.p);
             launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
