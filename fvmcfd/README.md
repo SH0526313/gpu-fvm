@@ -315,6 +315,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **喷管排查：网格面积核对（2026-12-25）**：用 python 从 polyMesh 直接算各 patch 面积：inlet/outlet 各 0.012（16×7.5e−4 ✓）、top/bottom 各 0.0307、front/back(empty) 2.7 → 面积/定向正确，排除网格面积 bug。喷管第 1 步 `srhsX max=40.78` 的来源仍不明（按每面 F·U≈1.9、V/dt·U≈1.4 估算应 ~3，实测 40 → 需逐面/逐单元探针）。
 
+
+**喷管排查：RHS 来源 + 线性 p 初值（2026-12-25）**：加了临时 `FVMCFD_MOM_DEBUG`（top-5 rhs 单元 + 位置）→ 第 1 步 rhsX 最大 40.78 的单元全在第 1 列（x=0.01875，入口邻接）：来源是 `launch_make_solve_rhs` 里的 `V·gradP`——初始 p 场 internal=0 而入口 p=5e4 边界 → gradP≈1.3e6，V·gradP≈37.6 ✓（即初值不一致导致的第 1 步 U 跳到 ~600，不是 bug）。把初始 p 设为线性（入口 5e4 → 出口 −2e4，按 x 分布 nonuniform）后：第 1 步 U max 96.9 mean 70.8（合理），第 2/3 步 U 128 → 177，p 6.1e4；但 20 步内仍 NaN。→ 排除了「初值/网格/线性求解器」，喷管 transonic 在高速段仍发散，疑点在可压缩 momentum–pressure 耦合或 transonic 项在高马赫的外推。
+
 ## 3. 命令行
 
 ```
