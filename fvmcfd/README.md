@@ -279,6 +279,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **transonic M≈1 基准尝试（2026-12-25，未成）**：用 python 生成了 2D 收敛-扩张喷管网格（80×16=1280 cells，h(x)=0.30+0.15(1+cos(2πx/3))）+ 总压入口 (totalPressure p0=5e4, pressureInletVelocity) / 低静压出口 (−2e4) / slip 壁 / T=1000 / steady SIMPLE / transonic yes。结果：稳态 momentum 残差 NaN（rAU~1e25，p 停留在 0），降低 M（固定 U=10、p 出口 0，并加 relaxationFactors p 0.3 / U 0.7）后仍发散（U 涨到 293 并继续）。结论：现有稳态 SIMPLE+可压缩耦合对这个喷管 setup 不稳定，M≈1 基准还缺（需要先修稳态可压缩松弛/BC 搭配）。喷管算例留在 `aero40_work/nozzle_trans`（scratch，未入库）。
 
+
+**喷管调试续（2026-12-25）**：①找到并修了网格生成的 bug——早先的 nozzle 网格 260 个 cell 体积为负（面定向用错 cell 质心 y=0），重算真实 8 顶点质心后体积全正（[1.41e−5, 2.81e−5]）。②修完网格后：`nozzle_sub`（U 入口 10、p 出口 0、slip 壁、steady SIMPLE、relax p 0.3/U 0.7）仍在第 1 步就炸：momentum 解出 U max 939（RHS 0.075 / diag 1e−4），随后 NaN；把壁面改 `noSlip` 后同一算例 100 步收敛（p∈[−169.3, 22.19], pIt=16）→ **slip 壁（BCU_SLIP, vf=0）在稳态可压缩 SIMPLE 里是触发点**，待查 moment 边界/non-orth 处理。③ `nozzle_trans`（总压入口 + pressureInletVelocity）pIt=0（p 解不动）仍未解决。
+
 ## 3. 命令行
 
 ```
