@@ -227,6 +227,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **AMI 回归算例（2026-12-24）**：`cases/ami_conduction`（双块 8/16 面 cyclicAMI 界面纯导热）、`cases/ami_flow`（径向流穿过 AMI 界面）进仓库；`tools/check_ami.py` 自动跑并断言：导热 θ 向均匀（spread 0.0033）+ 径向 [0.1782,0.452,0.7082,0.9125] 对 rotcyc 参考 <0.05；流场守恒 sumA=0.007632 sumB=−0.007666 sum=−3.46e−5（<1% sumA）。
 
+
+**transonic 稳态补充验证（2026-12-24）**：把 comp_duct 改成 `ddtSchemes steadyState`（SIMPLE）跑 50 次迭代：base CD=0.08805 / transonic CD=0.08793；p base[0.00408,0.2108] vs trans[−0.00928,0.1874]（maxabs 0.0234）；T 差 0.097/1000。两版都稳定有限；仍缺真正的跨音速（M≈1）基准。
+
 ## 3. 命令行
 
 ```
