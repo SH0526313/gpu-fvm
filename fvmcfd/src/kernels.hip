@@ -128,7 +128,8 @@ __global__ void k_bc_u(GpuGeom G, const int* bcType,
 __global__ void k_bc_p(GpuGeom G, const int* bcType, const float* inRef,
                        const float* p, float* pb, float* vfP, float* refP,
                        const float* Ux, const float* Uy, const float* Uz,
-                       const float* Ubx, const float* Uby, const float* Ubz, float rho)
+                       const float* Ubx, const float* Uby, const float* Ubz, float rho,
+                       const float* rhoFace)
 {
     const long long bf = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (bf >= G.nBFaces) return;
@@ -157,7 +158,7 @@ __global__ void k_bc_p(GpuGeom G, const int* bcType, const float* inRef,
         // OpenFOAM totalPressure: p = p0 - 0.5*rho*|U|^2 (incompressible form)
         vf = 1.0f;
         const float u2 = Ubx[bf] * Ubx[bf] + Uby[bf] * Uby[bf] + Ubz[bf] * Ubz[bf];
-        ref = inRef[bf] - 0.5f * rho * u2;
+        ref = inRef[bf] - 0.5f * (rhoFace ? rhoFace[bf] : rho) * u2;
     }
     (void)Ux; (void)Uy; (void)Uz;
     if (ty != BCP_FIXED && ty != BCP_FREESTREAM && ty != BCP_INLETOUTLET && ty != BCP_TOTALPRESSURE) ref = 0.0f;
@@ -1003,7 +1004,8 @@ __global__ void k_force_faces(GpuGeom G, const float* pb, const float* Ux, const
                               const float* Uz, const float* Ubx, const float* Uby, const float* Ubz,
                               const float* gradU, const float* nuEffCell, const float* nutB,
                               float nu, float rho, const float* CofR, const int* forceMask, int mode,
-                              float* fx, float* fy, float* fz, float* mx, float* my, float* mz)
+                              float* fx, float* fy, float* fz, float* mx, float* my, float* mz,
+                              const float* rhoCell)
 {
     const long long bf = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (bf >= G.nBFaces) return;
@@ -1035,7 +1037,8 @@ __global__ void k_force_faces(GpuGeom G, const float* pb, const float* Ux, const
         gf[i][2] = giz + d * nz;
     }
     const float tr = gf[0][0] + gf[1][1] + gf[2][2];
-    const float mu = rho * (nu + nutB[bf]);
+    const float rhoP = rhoCell ? rhoCell[P] : rho;
+    const float mu = rhoP * (nu + nutB[bf]);
     float tx = 0.0f, ty = 0.0f, tz = 0.0f;
     for (int i = 0; i < 3; ++i) {
         for (int j = 0; j < 3; ++j) {
@@ -1045,9 +1048,9 @@ __global__ void k_force_faces(GpuGeom G, const float* pb, const float* Ux, const
             if (i == 0) tx += term; else if (i == 1) ty += term; else tz += term;
         }
     }
-    const float pfx = rho * pb[bf] * G.Sfx[f];
-    const float pfy = rho * pb[bf] * G.Sfy[f];
-    const float pfz = rho * pb[bf] * G.Sfz[f];
+    const float pfx = rhoP * pb[bf] * G.Sfx[f];
+    const float pfy = rhoP * pb[bf] * G.Sfy[f];
+    const float pfz = rhoP * pb[bf] * G.Sfz[f];
     float Fx = 0.0f, Fy = 0.0f, Fz = 0.0f;
     if (mode != 2) { Fx += pfx; Fy += pfy; Fz += pfz; }
     if (mode != 1) { Fx += tx; Fy += ty; Fz += tz; }
@@ -1203,10 +1206,11 @@ void launch_bc_u(const GpuGeom& G, const int* bcType,
 void launch_bc_p(const GpuGeom& G, const int* bcType, const float* inRef,
                  const float* p, float* pb, float* vfP, float* refP,
                  const float* Ux, const float* Uy, const float* Uz,
-                 const float* Ubx, const float* Uby, const float* Ubz, float rho)
+                 const float* Ubx, const float* Uby, const float* Ubz, float rho,
+                 const float* rhoFace)
 {
     k_bc_p<<<gridFor(G.nBFaces), kBlock>>>(G, bcType, inRef, p, pb, vfP, refP,
-                                           Ux, Uy, Uz, Ubx, Uby, Ubz, rho);
+                                           Ux, Uy, Uz, Ubx, Uby, Ubz, rho, rhoFace);
 }
 
 void launch_bc_scalar(const GpuGeom& G, const int* bcType, const float* inRef,
@@ -1451,12 +1455,13 @@ void launch_force_faces(const GpuGeom& G, const float* pb, const float* Ux, cons
                         const float* Uz, const float* Ubx, const float* Uby, const float* Ubz,
                         const float* gradU, const float* nuEffCell, const float* nutB,
                         float nu, float rho, const float* CofR, const int* forceMask, int mode,
-                        float* fx, float* fy, float* fz, float* mx, float* my, float* mz)
+                        float* fx, float* fy, float* fz, float* mx, float* my, float* mz,
+                        const float* rhoCell)
 {
     (void)nuEffCell;
     k_force_faces<<<gridFor(G.nBFaces), kBlock>>>(G, pb, Ux, Uy, Uz, Ubx, Uby, Ubz, gradU,
                                                   nuEffCell, nutB, nu, rho, CofR, forceMask, mode,
-                                                  fx, fy, fz, mx, my, mz);
+                                                  fx, fy, fz, mx, my, mz, rhoCell);
 }
 
 void launch_fill(float* dst, float v, long long n)

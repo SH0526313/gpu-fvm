@@ -162,6 +162,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **隐式 psi·ddt(p) 与 P2 清理（2026-12-24）**：comp_ 瞬态压力方程加隐式 `ψ·V/dt` 项（diag += ψV/dt，rhs += ψV/dt·pOld），原显式源改为剩余项 `−V·[(ρ−ρOld) − ψ·(p−pOld)]/dt`（`k_ddt_rho_src`）；SST 的 `divU` 在 comp_ 下除以 ρ（`launch_divu_abs` 加可选 rho）；comp_ 下 phi 文件量纲写 `[1 0 -1 0 0 0 0]`。测：comp_duct 30 步 CD 0.091835，回归 3 例 PASS diff 0。仍剩：force/porous/fan/buoyancy/totalPressure 用常数 rho。
 
+
+**comp_ 下局部 ρ（2026-12-24）**：force 计算 `k_force_faces` 加可选 `rhoCell`（comp_ 传 `rhoThermo_`：μ 用 ρP，压力项 ρP*pb*Sf）；`totalPressure` 的 p BC `k_bc_p` 加可选 `rhoFace`（comp_ 传 `rhof_`，0.5ρ|U|² 用局部 ρ）。测：comp_duct 30 步 CD 0.0918363，回归 3 例 PASS diff 0。仍剩：porous/fan 源项用常数 ρ（buoyancy 的 rho0 是 Boussinesq 参考密度，保留）。
+
 ## 3. 命令行
 
 ```

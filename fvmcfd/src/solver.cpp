@@ -1337,7 +1337,7 @@ void Simulation::refreshBcs(double)
     launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
                 Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
                 phi_.p, ugx_.p, ugy_.p, ugz_.p, comp_ ? rhof_.p : nullptr);
-    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_));
+    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_), comp_ ? rhof_.p : nullptr);
     if (model_ == 1) {
         launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
         launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
@@ -1435,7 +1435,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
                 Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
                 phi_.p, ugx_.p, ugy_.p, ugz_.p, comp_ ? rhof_.p : nullptr);
-    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_));
+    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_), comp_ ? rhof_.p : nullptr);
     launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
 
     // HbyA from current U and the momentum matrix
@@ -1499,7 +1499,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
         }
     }
     if (no < nNonOrthe_) {
-        launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_));
+        launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_), comp_ ? rhof_.p : nullptr);
         launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
     }
     }
@@ -1514,7 +1514,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     // SIMPLE: explicit pressure field relaxation before the velocity corrector
     // (OpenFOAM p.relax(); the flux above uses the unrelaxed solved p).
     if (steadyPRelax) launch_p_relax(G_, p_.p, pOldRelax_.p, relaxPe_);
-    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_));
+    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_), comp_ ? rhof_.p : nullptr);
     launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
     launch_update_u(G_, Hx_.p, Hy_.p, Hz_.p, rAU_.p, gP_.p, Ux_.p, Uy_.p, Uz_.p);
     if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
@@ -1627,7 +1627,7 @@ void Simulation::computeForces(double& CL, double& CD, double& Cm)
     launch_force_faces(G_, pb_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p,
                        gU_.p, nuEff_.p, nutB_.p, static_cast<float>(nu_),
                        static_cast<float>(rho_), cofR_.p, forceMask_.p, 0,
-                       fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p);
+                       fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p, comp_ ? rhoThermo_.p : nullptr);
     std::vector<int> mask;
     std::vector<float> FX, FY, FZ, MX, MY, MZ;
     launch_force_sum(fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p, nBF_, forceSum_.p);
@@ -1661,7 +1661,7 @@ void Simulation::computeForces(double& CL, double& CD, double& Cm)
             launch_force_faces(G_, pb_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p,
                                gU_.p, nuEff_.p, nutB_.p, static_cast<float>(nu_),
                                static_cast<float>(rho_), cofR_.p, maskAll.p, mode,
-                               fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p);
+                               fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p, comp_ ? rhoThermo_.p : nullptr);
             std::vector<float> hx(nb), hy(nb), hz(nb), hmx(nb), hmy(nb), hmz(nb);
             fx_.dl(hx.data()); fy_.dl(hy.data()); fz_.dl(hz.data());
             mx_.dl(hmx.data()); my_.dl(hmy.data()); mz_.dl(hmz.data());
@@ -1707,7 +1707,7 @@ void Simulation::computeForces(double& CL, double& CD, double& Cm)
             launch_force_faces(G_, pb_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p,
                                gU_.p, nuEff_.p, nutB_.p, static_cast<float>(nu_),
                                static_cast<float>(rho_), cofR_.p, forceMask_.p, mode,
-                               fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p);
+                               fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p, comp_ ? rhoThermo_.p : nullptr);
             launch_force_sum(fx_.p, fy_.p, fz_.p, mx_.p, my_.p, mz_.p, nBF_, forceSum_.p);
             float v6[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
             forceSum_.dl(v6);

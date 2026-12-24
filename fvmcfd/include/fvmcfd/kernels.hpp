@@ -116,7 +116,7 @@ void launch_bc_u(const GpuGeom& G, const int* bcType,
 void launch_bc_p(const GpuGeom& G, const int* bcType, const float* inRef,
                  const float* p, float* pb, float* vfP, float* refP,
                  const float* Ux, const float* Uy, const float* Uz,
-                 const float* Ubx, const float* Uby, const float* Ubz, float rho);
+                 const float* Ubx, const float* Uby, const float* Ubz, float rho, const float* rhoFace = nullptr);
 
 void launch_bc_scalar(const GpuGeom& G, const int* bcType, const float* inRef,
                       const float* f, float* fb, float* vf, float* ref,
@@ -239,7 +239,7 @@ void launch_force_faces(const GpuGeom& G, const float* pb, const float* Ux, cons
                         const float* Uz, const float* Ubx, const float* Uby, const float* Ubz,
                         const float* gradU, const float* nuEffCell, const float* nutB,
                         float nu, float rho, const float* CofR, const int* forceMask, int mode,
-                        float* fx, float* fy, float* fz, float* mx, float* my, float* mz);
+                        float* fx, float* fy, float* fz, float* mx, float* my, float* mz, const float* rhoCell = nullptr);
 void launch_force_sum(const float* fx, const float* fy, const float* fz,
                       const float* mx, const float* my, const float* mz, long long n, float* out6);
 
