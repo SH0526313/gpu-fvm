@@ -1472,7 +1472,10 @@ void Simulation::amiExchangeScalar(DBuf<float>& cellFld, DBuf<float>& inRef)
             s += static_cast<double>(fc_.mesh.amiW[static_cast<size_t>(k)]) *
                  hc[static_cast<size_t>(fc_.mesh.owner[static_cast<size_t>(tf)])];
         }
-        href[static_cast<size_t>(bf)] = static_cast<float>(s);
+        // half-distance blending: the boundary delta (cell->face) is half the cell-to-cell
+        // distance across the interface, so blend the own cell value to keep the conductance right
+        const double ownv = static_cast<double>(hc[static_cast<size_t>(fc_.mesh.owner[static_cast<size_t>(f)])]);
+        href[static_cast<size_t>(bf)] = static_cast<float>(0.5 * ownv + 0.5 * s);
     }
     inRef.up(href);
 }
@@ -1498,9 +1501,10 @@ void Simulation::amiExchangeVector(DBuf<float>& cellUx, DBuf<float>& cellUy, DBu
             sy += w * hy[static_cast<size_t>(c)];
             sz += w * hz[static_cast<size_t>(c)];
         }
-        rx[static_cast<size_t>(bf)] = static_cast<float>(sx);
-        ry[static_cast<size_t>(bf)] = static_cast<float>(sy);
-        rz[static_cast<size_t>(bf)] = static_cast<float>(sz);
+        const int cf = fc_.mesh.owner[static_cast<size_t>(f)];
+        rx[static_cast<size_t>(bf)] = static_cast<float>(0.5 * hx[static_cast<size_t>(cf)] + 0.5 * sx);
+        ry[static_cast<size_t>(bf)] = static_cast<float>(0.5 * hy[static_cast<size_t>(cf)] + 0.5 * sy);
+        rz[static_cast<size_t>(bf)] = static_cast<float>(0.5 * hz[static_cast<size_t>(cf)] + 0.5 * sz);
     }
     irx.up(rx); iry.up(ry); irz.up(rz);
 }

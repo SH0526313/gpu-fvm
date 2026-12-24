@@ -194,6 +194,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **cyclicAMI 第二步：求解器耦合（2026-12-24）**：新增 BC 码 `BCS_AMI` / `BCU_AMI` / `BCP_AMI`（map 加 `cyclicami`）；BC kernel 对 AMI 面 `vf=1`、`ref` 取 `inRef`；solver 包装 `applyBcScalar/applyBcP/applyBcU`：`launch_bc_*` → `amiExchangeScalar/Vector`（按 CSR 权重对目标面 owner cell 的值加权，写入 inRef）→ 再 `launch_bc_*` 让 fb 更新。测：双块非一致圆环接口（r=0.75，8 面 vs 16 面）纯导热（内 0 外 1）→ 3000 步 T 单调 [0.215,0.546 | 0.68,0.904]（rotcyc 等网格细算 [0.186,0.471,0.709,0.913]，一阶误差）；回归 3 例 + check_rotcyc 2 项 PASS。**限制**：一阶显式 Dirichlet 型耦合（非隐式，面值=目标单元面积加权）；矢量场未做旋转 AMI 变换；未做非一致界面通量守恒校正。
 
+
+**AMI 半距修正（2026-12-24）**：边界面的 delta 是 cell→face 距离（约为跨界面 cell-cell 距离一半），故 `amiExchangeScalar/Vector` 改为 `ref = 0.5·own + 0.5·Σ w·target_cell` —— 导热对 [0.190,0.482,0.718,0.915] vs rotcyc 精确 [0.186,0.471,0.709,0.913]（误差 ~1%）；回归 + check_rotcyc PASS。
+
 ## 3. 命令行
 
 ```
