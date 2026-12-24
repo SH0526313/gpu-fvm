@@ -203,6 +203,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **AMI 通量守恒映射（2026-12-24，审码 P0-1）**：新 `amiConservePhi()` 在每次 `launch_phi_correct` 之后（pressureCorrector、correctPhiForMesh）把低索引 patch（A）的 AMI 面 φ 用 B 侧守恒映射覆写：`φ_A,i = −Σ_j w_B(j→i)·φ_B,j`（w_B = O_ij/areaB_j）；`FVMCFD_AMI_DEBUG` 打印 sumA/sumB/sum。测：径向流入 AMI 界面案例 200 步 → sumA=0.007804、sumB=−0.007804、sum≈4.6e−9（理论 Q≈7.85e−3）✓。回归 + check_rotcyc PASS。**仍剩**：P1-1 距离加权 conductance、P1-3 缺省 transformType 推断/共面检查、P2 性能（exchange host 循环）、P2-1 凹多边形裁剪。
 
+
+**AMI 距离加权 conductance（2026-12-24，审码 P1-1）**：exchange 不再固定 0.5/0.5：setup 按几何算每个 AMI 面 `dP=|Cf−C_P|` 与 `dQ=Σw_k|Cf−C_Qk|/Σw_k`（`amiDP_/amiDQ_`），面值取 `ref=(dQ·own + dP·ΣwQ)/(dP+dQ)`（标量/矢量同）。验：AMI 导热 [0.1799,0.4564,0.711,0.9134]（参考 0.186,0.471,0.709,0.913）；径向流守恒 sum=1.8e-7；回归+check_rotcyc PASS。
+
 ## 3. 命令行
 
 ```

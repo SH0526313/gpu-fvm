@@ -454,6 +454,7 @@ private:
     bool amiOn_ = false;
     std::vector<int> amiBfs_;
     std::vector<std::pair<int, int>> amiPatchPairs_;
+    std::vector<float> amiDP_, amiDQ_;   // cell->face distance and weighted target distance per AMI face
     DBuf<float> sfx_, sfy_, sfz_, kx_, ky_, kz_;
     DBuf<float> magSf_, delta_, w_, mask_, V_, wallDist_, lesDelta_;
     DBuf<float> phiG_, ugx_, ugy_, ugz_;
@@ -1139,6 +1140,23 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
                     fc_.mesh.patches[j].type == "cyclicAMI")
                     amiPatchPairs_.emplace_back(static_cast<int>(i), static_cast<int>(j));
             }
+        }        amiDP_.assign(static_cast<size_t>(nFaces_), 0.0f);
+        amiDQ_.assign(static_cast<size_t>(nFaces_), 0.0f);
+        for (int bf : amiBfs_) {
+            const int f = nInt_ + bf;
+            const Vec3& cf = g.faceCentre[static_cast<size_t>(f)];
+            const double dP = mag(cf - g.cellCentre[static_cast<size_t>(fc_.mesh.owner[static_cast<size_t>(f)])]);
+            const int b = fc_.mesh.amiRowPtr[static_cast<size_t>(f)];
+            const int e = fc_.mesh.amiRowPtr[static_cast<size_t>(f + 1)];
+            double dq = 0.0, ws = 0.0;
+            for (int k = b; k < e; ++k) {
+                const int tf = fc_.mesh.amiCol[static_cast<size_t>(k)];
+                const double w = static_cast<double>(fc_.mesh.amiW[static_cast<size_t>(k)]);
+                dq += w * mag(cf - g.cellCentre[static_cast<size_t>(fc_.mesh.owner[static_cast<size_t>(tf)])]);
+                ws += w;
+            }
+            amiDP_[static_cast<size_t>(f)] = static_cast<float>(std::max(dP, 1e-30));
+            amiDQ_[static_cast<size_t>(f)] = static_cast<float>(std::max(ws > 0.0 ? dq / ws : dP, 1e-30));
         }
     }
     upD(wallDist_, g.wallDistance); upD(lesDelta_, lesDelta);
@@ -1487,10 +1505,12 @@ void Simulation::amiExchangeScalar(DBuf<float>& cellFld, DBuf<float>& inRef, con
             s += static_cast<double>(fc_.mesh.amiW[static_cast<size_t>(k)]) *
                  hc[static_cast<size_t>(fc_.mesh.owner[static_cast<size_t>(tf)])];
         }
-        // half-distance blending: the boundary delta (cell->face) is half the cell-to-cell
-        // distance across the interface, so blend the own cell value to keep the conductance right
+        // distance-weighted face value: (dQ*own + dP*target)/(dP+dQ) so the boundary
+        // conductance matches the two-point cell-to-cell distance
         const double ownv = static_cast<double>(hc[static_cast<size_t>(fc_.mesh.owner[static_cast<size_t>(f)])]);
-        href[static_cast<size_t>(bf)] = static_cast<float>(0.5 * ownv + 0.5 * s);
+        const double dP = amiDP_[static_cast<size_t>(f)], dQ = amiDQ_[static_cast<size_t>(f)];
+        const double wOwn = dQ / (dP + dQ), wTar = dP / (dP + dQ);
+        href[static_cast<size_t>(bf)] = static_cast<float>(wOwn * ownv + wTar * s);
     }
     inRef.up(href);
 }
@@ -1536,9 +1556,11 @@ void Simulation::amiExchangeVector(DBuf<float>& cellUx, DBuf<float>& cellUy, DBu
             sz += w * vz;
         }
         const int cf = fc_.mesh.owner[static_cast<size_t>(f)];
-        rx[static_cast<size_t>(bf)] = static_cast<float>(0.5 * hx[static_cast<size_t>(cf)] + 0.5 * sx);
-        ry[static_cast<size_t>(bf)] = static_cast<float>(0.5 * hy[static_cast<size_t>(cf)] + 0.5 * sy);
-        rz[static_cast<size_t>(bf)] = static_cast<float>(0.5 * hz[static_cast<size_t>(cf)] + 0.5 * sz);
+        const double dP = amiDP_[static_cast<size_t>(f)], dQ = amiDQ_[static_cast<size_t>(f)];
+        const double wOwn = dQ / (dP + dQ), wTar = dP / (dP + dQ);
+        rx[static_cast<size_t>(bf)] = static_cast<float>(wOwn * hx[static_cast<size_t>(cf)] + wTar * sx);
+        ry[static_cast<size_t>(bf)] = static_cast<float>(wOwn * hy[static_cast<size_t>(cf)] + wTar * sy);
+        rz[static_cast<size_t>(bf)] = static_cast<float>(wOwn * hz[static_cast<size_t>(cf)] + wTar * sz);
     }
     irx.up(rx); iry.up(ry); irz.up(rz);
 }
