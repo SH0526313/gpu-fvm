@@ -209,6 +209,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **AMI 配对/覆盖校验（2026-12-24，审码 P1-3）**：`compute_ami_weights` 加：neighbourPatch 必须是 cyclicAMI 且**互配**（否则 fail，负例已验证：amiB 指向自己 → `'amiA' is not paired reciprocally with 'amiB'`）；两 patch transformType 不一致 fail；每对 cyclicAMI 面的 coverage 必须 ≥0.90（否则 fail 并提示检查 transformType/rotationAxis）——可抓「旋转对被误当平移 → coverage≈0」这类静默错误。正例 coverage [0.9848,1.0030] 仍 PASS；回归+check_rotcyc PASS。
 
+
+**AMI exchange GPU 化（2026-12-24，审码 P2-2）**：新 kernel `k_ami_exchange_scalar / k_ami_exchange_vector`（每 boundary face 一线程、按 bc 类型门控、CSR 加权、dP/dQ 距离加权混合、行旋转）；setup 把 AMI CSR 权重/距离/旋转数组上传显存（amiRowPtrD_/amiColD_/amiWD_/amiDPD_/amiDQD_/amiRotAxD_…）；applyBc 包装改调 kernel，去掉每次 BC 调用的 host dl 与循环。验：结果与 host 版逐位一致（T [0.1799,0.4564,0.711,0.9134]；守恒 sum=1.79e-7）；回归+check_rotcyc PASS。
+
 ## 3. 命令行
 
 ```

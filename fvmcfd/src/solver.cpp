@@ -455,6 +455,8 @@ private:
     std::vector<int> amiBfs_;
     std::vector<std::pair<int, int>> amiPatchPairs_;
     std::vector<float> amiDP_, amiDQ_;   // cell->face distance and weighted target distance per AMI face
+    DBuf<int> amiRowPtrD_, amiColD_;
+    DBuf<float> amiWD_, amiDPD_, amiDQD_, amiRotAxD_, amirotAxYD_, amirotAxZD_, amiRotAngD_;
     DBuf<float> sfx_, sfy_, sfz_, kx_, ky_, kz_;
     DBuf<float> magSf_, delta_, w_, mask_, V_, wallDist_, lesDelta_;
     DBuf<float> phiG_, ugx_, ugy_, ugz_;
@@ -1158,6 +1160,21 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
             amiDP_[static_cast<size_t>(f)] = static_cast<float>(std::max(dP, 1e-30));
             amiDQ_[static_cast<size_t>(f)] = static_cast<float>(std::max(ws > 0.0 ? dq / ws : dP, 1e-30));
         }
+        {
+            std::vector<double> wv(fc_.mesh.amiW.begin(), fc_.mesh.amiW.end());
+            upD(amiWD_, wv);
+            std::vector<int> rp(fc_.mesh.amiRowPtr.begin(), fc_.mesh.amiRowPtr.end());
+            amiRowPtrD_.up(rp);
+            amiColD_.up(fc_.mesh.amiCol);
+            std::vector<double> dv(amiDP_.begin(), amiDP_.end()), dqv(amiDQ_.begin(), amiDQ_.end());
+            upD(amiDPD_, dv); upD(amiDQD_, dqv);
+            std::vector<double> rax(nFaces_, 0.0), ray(nFaces_, 0.0), raz(nFaces_, 0.0), rang(nFaces_, 0.0);
+            for (int f = 0; f < nFaces_; ++f) {
+                if (!fc_.mesh.amiRotAxis.empty()) { rax[f] = fc_.mesh.amiRotAxis[f].x; ray[f] = fc_.mesh.amiRotAxis[f].y; raz[f] = fc_.mesh.amiRotAxis[f].z; }
+                if (!fc_.mesh.amiRotAngle.empty()) rang[f] = fc_.mesh.amiRotAngle[f];
+            }
+            upD(amiRotAxD_, rax); upD(amirotAxYD_, ray); upD(amirotAxZD_, raz); upD(amiRotAngD_, rang);
+        }
     }
     upD(wallDist_, g.wallDistance); upD(lesDelta_, lesDelta);
     mask_.up(mask);
@@ -1570,9 +1587,8 @@ void Simulation::applyBcScalar(DBuf<int>& bc, DBuf<float>& inRef, DBuf<float>& f
 {
     launch_bc_scalar(G_, bc.p, inRef.p, fld.p, fb.p, vf.p, ref.p, phi.p);
     if (amiOn_) {
-        std::vector<int> hb(static_cast<size_t>(nBF_));
-        bc.dl(hb.data());
-        amiExchangeScalar(fld, inRef, hb.data(), BCS_AMI);
+        launch_ami_exchange_scalar(G_, bc.p, BCS_AMI, amiRowPtrD_.p, amiColD_.p, amiWD_.p,
+                                   amiDPD_.p, amiDQD_.p, fld.p, inRef.p);
         launch_bc_scalar(G_, bc.p, inRef.p, fld.p, fb.p, vf.p, ref.p, phi.p);
     }
 }
@@ -1583,9 +1599,8 @@ void Simulation::applyBcP(DBuf<int>& bc, DBuf<float>& inRef, DBuf<float>& fld, D
 {
     launch_bc_p(G_, bc.p, inRef.p, fld.p, fb.p, vf.p, ref.p, Ux.p, Uy.p, Uz.p, Ubx.p, Uby.p, Ubz.p, rho, rhoFace);
     if (amiOn_) {
-        std::vector<int> hb(static_cast<size_t>(nBF_));
-        bc.dl(hb.data());
-        amiExchangeScalar(fld, inRef, hb.data(), BCP_AMI);
+        launch_ami_exchange_scalar(G_, bc.p, BCP_AMI, amiRowPtrD_.p, amiColD_.p, amiWD_.p,
+                                   amiDPD_.p, amiDQD_.p, fld.p, inRef.p);
         launch_bc_p(G_, bc.p, inRef.p, fld.p, fb.p, vf.p, ref.p, Ux.p, Uy.p, Uz.p, Ubx.p, Uby.p, Ubz.p, rho, rhoFace);
     }
 }
@@ -1600,9 +1615,9 @@ void Simulation::applyBcU(DBuf<int>& bc, DBuf<float>& inUx, DBuf<float>& inUy, D
     launch_bc_u(G_, bc.p, inUx.p, inUy.p, inUz.p, Ux.p, Uy.p, Uz.p, Ubx.p, Uby.p, Ubz.p,
                 vfU.p, rfx.p, rfy.p, rfz.p, phi.p, ugx.p, ugy.p, ugz.p, rhof);
     if (amiOn_) {
-        std::vector<int> hb(static_cast<size_t>(nBF_));
-        bc.dl(hb.data());
-        amiExchangeVector(Ux, Uy, Uz, inUx, inUy, inUz, hb.data(), BCU_AMI);
+        launch_ami_exchange_vector(G_, bc.p, BCU_AMI, amiRowPtrD_.p, amiColD_.p, amiWD_.p,
+                                   amiDPD_.p, amiDQD_.p, amiRotAxD_.p, amirotAxYD_.p, amirotAxZD_.p, amiRotAngD_.p,
+                                   Ux.p, Uy.p, Uz.p, inUx.p, inUy.p, inUz.p);
         launch_bc_u(G_, bc.p, inUx.p, inUy.p, inUz.p, Ux.p, Uy.p, Uz.p, Ubx.p, Uby.p, Ubz.p,
                     vfU.p, rfx.p, rfy.p, rfz.p, phi.p, ugx.p, ugy.p, ugz.p, rhof);
     }

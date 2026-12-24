@@ -224,6 +224,16 @@ void launch_pressure_work(const GpuGeom& G, const float* p, const float* pOld, f
 void launch_ddt_rho_src(const GpuGeom& G, const float* p, const float* pOld, const float* rho, const float* rhoOld,
                         const float* T, float Rgas, float dt, float* out);
 void launch_mu_b(const GpuGeom& G, const float* rho, const float* nutB, float nu, float* out);
+void launch_ami_exchange_scalar(const GpuGeom& G, const int* bcType, int amiCode,
+                                const int* rowPtr, const int* col, const float* w,
+                                const float* dP, const float* dQ, const float* cellFld, float* inRef);
+void launch_ami_exchange_vector(const GpuGeom& G, const int* bcType, int amiCode,
+                                const int* rowPtr, const int* col, const float* w,
+                                const float* dP, const float* dQ,
+                                const float* rotAxX, const float* rotAxY, const float* rotAxZ,
+                                const float* rotAng,
+                                const float* cellUx, const float* cellUy, const float* cellUz,
+                                float* inUx, float* inUy, float* inUz);
 void launch_buoyancy_source(const GpuGeom& G, const float* T, float TRef, float beta,
                               float gx, float gy, float gz, float rho0,
                               float* rhsX, float* rhsY, float* rhsZ);

@@ -1897,6 +1897,78 @@ void launch_mu_b(const GpuGeom& G, const float* rho, const float* nutB, float nu
     k_mu_b<<<gridFor(G.nBFaces), kBlock>>>(G, rho, nutB, nu, out);
 }
 
+__global__ void k_ami_exchange_scalar(GpuGeom G, const int* bcType, int amiCode,
+                                      const int* rowPtr, const int* col, const float* w,
+                                      const float* dP, const float* dQ,
+                                      const float* cellFld, float* inRef)
+{
+    const int bf = (int)(blockIdx.x * blockDim.x + threadIdx.x);
+    if (bf >= G.nBFaces) return;
+    if (bcType[bf] != amiCode) return;
+    const int f = G.nIntFaces + bf;
+    const int b = rowPtr[f], e = rowPtr[f + 1];
+    float sum = 0.0f;
+    for (int k = b; k < e; ++k) sum += w[k] * cellFld[G.owner[col[k]]];
+    const float own = cellFld[G.owner[f]];
+    const float ddP = dP[f], ddQ = dQ[f];
+    const float wOwn = ddQ / (ddP + ddQ), wTar = ddP / (ddP + ddQ);
+    inRef[bf] = wOwn * own + wTar * sum;
+}
+
+__global__ void k_ami_exchange_vector(GpuGeom G, const int* bcType, int amiCode,
+                                      const int* rowPtr, const int* col, const float* w,
+                                      const float* dP, const float* dQ,
+                                      const float* rotAxX, const float* rotAxY, const float* rotAxZ,
+                                      const float* rotAng,
+                                      const float* cellUx, const float* cellUy, const float* cellUz,
+                                      float* inUx, float* inUy, float* inUz)
+{
+    const int bf = (int)(blockIdx.x * blockDim.x + threadIdx.x);
+    if (bf >= G.nBFaces) return;
+    if (bcType[bf] != amiCode) return;
+    const int f = G.nIntFaces + bf;
+    const int b = rowPtr[f], e = rowPtr[f + 1];
+    const float ang = rotAng ? rotAng[f] : 0.0f;
+    const float ax = rotAxX ? rotAxX[f] : 0.0f, ay = rotAxY ? rotAxY[f] : 0.0f, az = rotAxZ ? rotAxZ[f] : 0.0f;
+    float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+    for (int k = b; k < e; ++k) {
+        const int c = G.owner[col[k]];
+        float vx = cellUx[c], vy = cellUy[c], vz = cellUz[c];
+        if (ang != 0.0f) {
+            float rx, ry, rz;
+            rot_vec_f(ax, ay, az, ang, vx, vy, vz, rx, ry, rz);
+            vx = rx; vy = ry; vz = rz;
+        }
+        sx += w[k] * vx; sy += w[k] * vy; sz += w[k] * vz;
+    }
+    const int cf = G.owner[f];
+    const float ddP = dP[f], ddQ = dQ[f];
+    const float wOwn = ddQ / (ddP + ddQ), wTar = ddP / (ddP + ddQ);
+    inUx[bf] = wOwn * cellUx[cf] + wTar * sx;
+    inUy[bf] = wOwn * cellUy[cf] + wTar * sy;
+    inUz[bf] = wOwn * cellUz[cf] + wTar * sz;
+}
+
+void launch_ami_exchange_scalar(const GpuGeom& G, const int* bcType, int amiCode,
+                                const int* rowPtr, const int* col, const float* w,
+                                const float* dP, const float* dQ, const float* cellFld, float* inRef)
+{
+    k_ami_exchange_scalar<<<gridFor(G.nBFaces), kBlock>>>(G, bcType, amiCode, rowPtr, col, w, dP, dQ, cellFld, inRef);
+}
+
+void launch_ami_exchange_vector(const GpuGeom& G, const int* bcType, int amiCode,
+                                const int* rowPtr, const int* col, const float* w,
+                                const float* dP, const float* dQ,
+                                const float* rotAxX, const float* rotAxY, const float* rotAxZ,
+                                const float* rotAng,
+                                const float* cellUx, const float* cellUy, const float* cellUz,
+                                float* inUx, float* inUy, float* inUz)
+{
+    k_ami_exchange_vector<<<gridFor(G.nBFaces), kBlock>>>(G, bcType, amiCode, rowPtr, col, w, dP, dQ,
+                                                          rotAxX, rotAxY, rotAxZ, rotAng,
+                                                          cellUx, cellUy, cellUz, inUx, inUy, inUz);
+}
+
 void launch_buoyancy_source(const GpuGeom& G, const float* T, float TRef, float beta,
                             float gx, float gy, float gz, float rho0,
                             float* rhsX, float* rhsY, float* rhsZ)
