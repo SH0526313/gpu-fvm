@@ -996,7 +996,7 @@ __global__ void k_omega_wall_cells(GpuGeom G, const int* bcTypeOmega, const floa
 __global__ void k_nut_boundary(GpuGeom G, const int* bcTypeNut, const float* nut, const float* k, float nu,
                                const float* Ux, const float* Uy, const float* Uz,
                                const float* Ubx, const float* Uby, const float* Ubz,
-                               float* nutB)
+                               float* nutB, const float* ksB, const float* csB)
 {
     const long long bf = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (bf >= G.nBFaces) return;
@@ -1005,6 +1005,28 @@ __global__ void k_nut_boundary(GpuGeom G, const int* bcTypeNut, const float* nut
     const int ty = bcTypeNut[bf];
     if (ty == BCN_WALL) { nutB[bf] = nutLowReWallValue(); return; }
     if (ty == BCN_NUTK) { nutB[bf] = nutkWallValueFromK(k[P], G.wallDist[P], nu); return; }
+    if (ty == BCN_NUTKROUGH) {
+        // OpenFOAM nutkRoughWallFunction: KsPlus-dependent E, EDA sinon-log E(KsPlus)
+        const float Cmu25 = powf(0.09f, 0.25f);
+        const float uStar = Cmu25 * sqrtf(fmaxf(k[P], 0.0f));
+        const float ks = ksB ? ksB[bf] : 0.0f;
+        const float cs = csB ? csB[bf] : 0.0f;
+        const float KsPlus = uStar * ks / fmaxf(nu, 1e-30f);
+        const float E0 = 9.8f;
+        float E;
+        if (KsPlus < 2.25f) E = E0;
+        else if (KsPlus < 90.0f) {
+            const float base = (KsPlus - 2.25f) / 87.75f + cs * KsPlus;
+            const float ex = sinf(0.4258f * (logf(KsPlus) - 0.811f));
+            E = E0 / powf(fmaxf(base, 1e-12f), ex);
+        } else E = E0 / (1.0f + fmaxf(cs * KsPlus, 0.0f));
+        const float yPlusMin = 2.718281828f / E;
+        const float yPlus = fmaxf(uStar * G.wallDist[P] / fmaxf(nu, 1e-30f), yPlusMin);
+        const float nw = nu * fmaxf(yPlus * 0.41f / logf(E * yPlus) - 1.0f, 0.0f);
+        const float old = nutB[bf];
+        nutB[bf] = fmaxf(fminf(nw, fmaxf(2.0f * old, nu)), 0.5f * old);
+        return;
+    }
     if (ty == BCN_NUTU) {
         // OpenFOAM nutUWallFunction: yPlus from Re = magUp*y/nu, iterate
         const float dUx = Ux[P] - Ubx[bf], dUy = Uy[P] - Uby[bf], dUz = Uz[P] - Ubz[bf];
@@ -1548,9 +1570,9 @@ void launch_omega_wall_cells(const GpuGeom& G, const int* bcTypeOmega, const flo
 void launch_nut_boundary(const GpuGeom& G, const int* bcTypeNut, const float* nut, const float* k, float nu,
                          const float* Ux, const float* Uy, const float* Uz,
                          const float* Ubx, const float* Uby, const float* Ubz,
-                         float* nutB)
+                         float* nutB, const float* ksB, const float* csB)
 {
-    k_nut_boundary<<<gridFor(G.nBFaces), kBlock>>>(G, bcTypeNut, nut, k, nu, Ux, Uy, Uz, Ubx, Uby, Ubz, nutB);
+    k_nut_boundary<<<gridFor(G.nBFaces), kBlock>>>(G, bcTypeNut, nut, k, nu, Ux, Uy, Uz, Ubx, Uby, Ubz, nutB, ksB, csB);
 }
 
 void launch_sst_bounds(const GpuGeom& G, float* k, float* omega, float nu, float kMin)

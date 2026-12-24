@@ -215,6 +215,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **AMI 权重计算打磨（2026-12-24，P2）**：B 面顶点每个 pair 只做一次变换（预存 `bPts`+3D bbox），候选筛选改用 A/B 3D bbox（原先每个 A 面重算全部 B 投影）；clip 多边形 polyB 增加凸性检查（不凸 → fail `not convex (convex clip assumed)`）。权重条目 48→32（3D bbox 去掉投影假重叠），coverage [0.9848,0.9989]；AMI 导热 [0.1782,0.452,0.7082,0.9125]（参考 0.186,0.471,0.709,0.913）；回归+check_rotcyc PASS。
 
+
+**nutkRoughWallFunction 粗糙壁面（2026-12-24）**：按 OpenFOAM-12 源码移植：KsPlus = u*·Ks/ν（u*=Cmu^0.25·√k），E 分段：KsPlus<2.25 → 9.8；<90 → 9.8/((KsPlus−2.25)/87.75+Cs·KsPlus)^sin(0.4258(ln KsPlus−0.811))；≥90 → 9.8/(1+Cs·KsPlus)；yPlusMin=e/E，yPlus=max(u*·y/ν, yPlusMin)，nut=ν·max(yPlus·κ/ln(E·yPlus)−1,0)，并保留 OpenFOAM 的 0.5×/2× 上下限。新增 BCN_NUTKROUGH、mapNutBc 映射、每面 Ks/Cs 解析（field dict 的 `Ks`/`Cs`，uniform 或列表）→ 显存 ksB_/csB_。验：kOmegaSST 通道算例 50 步，底壁 nut 粗糙 mean 1.31e-3 vs 光滑 1.56e-4；回归+check_rotcyc PASS。
+
 ## 3. 命令行
 
 ```

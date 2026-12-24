@@ -13,7 +13,7 @@ enum BcCodeP : int { BCP_FIXED = 0, BCP_ZEROGRAD = 1, BCP_EMPTY = 2, BCP_FREESTR
 enum BcCodeS : int {
     BCS_FIXED = 0, BCS_ZEROGRAD = 1, BCS_EMPTY = 2, BCS_INLETOUTLET = 3, BCS_OMEGAWALL = 4, BCS_FIXEDGRADIENT = 5, BCS_AMI = 6
 };
-enum BcCodeNut : int { BCN_WALL = 0, BCN_NORMAL = 1, BCN_NUTK = 2, BCN_SPALDING = 3, BCN_NUTU = 4 };
+enum BcCodeNut : int { BCN_WALL = 0, BCN_NORMAL = 1, BCN_NUTK = 2, BCN_SPALDING = 3, BCN_NUTU = 4, BCN_NUTKROUGH = 5 };
 // BCN_WALL = nutLowReWallFunction (nut=0 at wall); BCN_NORMAL = zeroGradient/pass-through;
 // BCN_NUTK = nutkWallFunction (y+ from cell k; nutUSpalding currently uses the same k-based path)
 
@@ -204,7 +204,7 @@ void launch_omega_wall_cells(const GpuGeom& G, const int* bcTypeOmega, const flo
 void launch_nut_boundary(const GpuGeom& G, const int* bcTypeNut, const float* nut, const float* k, float nu,
                          const float* Ux, const float* Uy, const float* Uz,
                          const float* Ubx, const float* Uby, const float* Ubz,
-                         float* nutB);
+                         float* nutB, const float* ksB, const float* csB);
 void launch_momentum_source_box(const GpuGeom& G, const float* spec, int nSrc, float* rhsX, float* rhsY, float* rhsZ);
 void launch_porous_source_box(const GpuGeom& G, const float* spec, int nSrc, float mu, float rho,
                              const float* Ux, const float* Uy, const float* Uz, float* diag);

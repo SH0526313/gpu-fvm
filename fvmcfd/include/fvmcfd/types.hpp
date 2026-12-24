@@ -84,6 +84,7 @@ struct PatchFieldData {
     std::vector<double> refGrad;
     std::vector<double> theta;   // contactAngle: static contact angle per face (radians, gpufvm)
     std::vector<double> intensity;  // turbulentIntensityKineticEnergyInlet: turbulence intensity per face
+    std::vector<double> Ks, Cs;     // nutkRoughWallFunction: roughness height & constant
 };
 
 struct FieldData {
