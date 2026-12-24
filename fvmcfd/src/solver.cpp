@@ -454,7 +454,7 @@ private:
     DBuf<int> bcT_;
     std::vector<int> probeCell_;
     bool comp_ = false;
-    DBuf<float> muEff_, muB_, rAUeff_, rhof_;
+    DBuf<float> muEff_, muB_, rAUeff_, rhof_, rhoOld_, pSrc_;
     std::ofstream probeFile_;
     DBuf<float> rhoThermo_;
     DBuf<float> inT_, T_, To_, To2_, Tb_, vfT_, refT_, gT_, alphaCell_, alphaB_, srcT_, sinkT_;
@@ -1136,8 +1136,8 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
         launch_fill(alphaB_.p, static_cast<float>(fc_.alphaT), nBF_);
     }
     if (fc_.haveThermo) rhoThermo_.alloc(nCells_, true);
-    comp_ = fc_.haveThermo && haveT_ && steady_;
-    if (comp_) { muEff_.alloc(nCells_, true); muB_.alloc(nBF_, true); rAUeff_.alloc(nCells_, true); rhof_.alloc(nFaces_, true); }
+    comp_ = fc_.haveThermo && haveT_;
+    if (comp_) { muEff_.alloc(nCells_, true); muB_.alloc(nBF_, true); rAUeff_.alloc(nCells_, true); rhof_.alloc(nFaces_, true); rhoOld_.alloc(nCells_, true); pSrc_.alloc(nCells_, true); }
 
     gU_.alloc(9ULL * nCells_, true); gP_.alloc(3ULL * nCells_, true);
     gK_.alloc(3ULL * nCells_, true); gOm_.alloc(3ULL * nCells_, true);
@@ -1268,7 +1268,7 @@ void Simulation::correctPhiForMesh()
     launch_fill(rAU_.p, 1.0f, nCells_);
     launch_fill(gP_.p, 0.0f, 3LL * nCells_);
     launch_pressure_assemble(G_, rAU_.p, phiHbyA_.p, pcorrVf_.p, pcorrZero_.p, gP_.p,
-                             pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p);
+                             pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p, nullptr);
     if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, 0.0f);
     launch_fill(pcorr_.p, 0.0f, nCells_);
     LduSolverParams prm;
@@ -1368,7 +1368,8 @@ void Simulation::momentumSolve(bool finalOuter)
     launch_momentum_assemble(G_, U, phi_.p, gU_.p, gP_.p, comp_ ? muEff_.p : nuEff_.p,
                              comp_ ? muB_.p : nutB_.p, comp_ ? 0.0f : static_cast<float>(nu_),
                              dt, backward_, convUe_, relax, steady_ ? 1 : 0,
-                             mDiag_.p, mUpper_.p, mLower_.p, mRhsX_.p, mRhsY_.p, mRhsZ_.p);
+                             mDiag_.p, mUpper_.p, mLower_.p, mRhsX_.p, mRhsY_.p, mRhsZ_.p,
+                             comp_ ? rhoThermo_.p : nullptr);
     if (!srcSpec_.empty())
         launch_momentum_source_sel(G_, srcSpecD_.p, srcSelD_.p, static_cast<int>(srcSpec_.size() / 9), mRhsX_.p, mRhsY_.p, mRhsZ_.p);
     if (!porSpec_.empty())
@@ -1423,6 +1424,7 @@ void Simulation::momentumSolve(bool finalOuter)
 void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
 {
     G_ = buildGeomView();
+    if (comp_ && !steady_) launch_ddt_rho_src(G_, rhoThermo_.p, rhoOld_.p, static_cast<float>(dt_), pSrc_.p);
     // refresh BCs and pressure gradient for the current U
     launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
                 Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
@@ -1450,7 +1452,8 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     if (steadyPRelax) launch_copy(p_.p, pOldRelax_.p, nCells_);
     for (int no = 0; no <= nNonOrthe_; ++no) {
     launch_pressure_assemble(G_, comp_ ? rAUeff_.p : rAU_.p, phiHbyA_.p, vfP_.p, refP_.p, gP_.p,
-                             pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p);
+                             pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p,
+                             (comp_ && !steady_) ? pSrc_.p : nullptr);
     if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, pRefValue_);
 
     LduSolverParams prm;
@@ -2356,6 +2359,7 @@ void Simulation::run()
         launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas), rhoThermo_.p, 1.0f);
         launch_face_rho(G_, rhoThermo_.p, rhof_.p);
         launch_mul_arr(nFaces_, phi_.p, rhof_.p, phi_.p);
+        launch_copy(rhoThermo_.p, rhoOld_.p, nCells_);
     }
     double lastWriteT = startTime_;
     bool wroteLastStep = false;
@@ -2368,6 +2372,7 @@ void Simulation::run()
                                 ? startTime_ + static_cast<double>(step)
                                 : curTime_ + dt_;
         curTime_ = tNew;
+        if (comp_ && !steady_) launch_copy(rhoThermo_.p, rhoOld_.p, nCells_);
         const auto s0 = Clock::now();
         {
             float f = 1.0f;

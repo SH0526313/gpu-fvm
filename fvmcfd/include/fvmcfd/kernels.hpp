@@ -151,7 +151,7 @@ void launch_momentum_assemble(const GpuGeom& G, const GpuU& U, const float* phi,
                               const float* nutB, float nu,
                               float dt, int backward, int convScheme, float relax, int steady,
                               float* diag, float* upper, float* lower,
-                              float* rhsX, float* rhsY, float* rhsZ);
+                              float* rhsX, float* rhsY, float* rhsZ, const float* rho);
 void launch_p_relax(const GpuGeom& G, float* p, const float* pOld, float alpha);
 void launch_make_solve_rhs(const GpuGeom& G, const float* rhsX, const float* rhsY, const float* rhsZ,
                            const float* gradP, float* outX, float* outY, float* outZ);
@@ -164,7 +164,7 @@ void launch_update_u(const GpuGeom& G, const float* Hx, const float* Hy, const f
 void launch_pressure_assemble(const GpuGeom& G, const float* rAU, const float* phiHbyA,
                               const float* vfP, const float* refP, const float* gradP,
                               float* diag, float* upper, float* lower, float* rhs,
-                              float* aface);
+                              float* aface, const float* srcCell);
 void launch_pin_pressure(float* diag, float* rhs, int refCell, float refValue);
 
 // --- scalar transport & turbulence -------------------------------------------
@@ -207,6 +207,7 @@ void launch_fan_projection(const int* fanOff, const int* fanIdx, const double* f
                            const double* axes, int nFan, double* out);
 void launch_face_rho(const GpuGeom& G, const float* rho, float* rhof);
 void launch_mul_arr(long long n, const float* a, const float* b, float* out);
+void launch_ddt_rho_src(const GpuGeom& G, const float* rho, const float* rhoOld, float dt, float* out);
 void launch_mu_b(const GpuGeom& G, const float* rho, const float* nutB, float nu, float* out);
 void launch_buoyancy_source(const GpuGeom& G, const float* T, float TRef, float beta,
                               float gx, float gy, float gz, float rho0,
