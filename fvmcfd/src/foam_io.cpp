@@ -2072,6 +2072,41 @@ void read_motion_settings(FoamCase& c, const std::string& constant_dir)
         }
     }
     for (const DictNode& n : d) {
+        if (n.isDict && n.key == "inverseDistance") {
+            c.motion.enabled = true;
+            c.motion.inverseDistance = true;
+            const DictNode* mp = find_exact(n.sub, "movingPatches");
+            if (!mp) fail(path, "inverseDistance: missing movingPatches");
+            c.motion.idMovingPatches = node_word_list(*mp, path);
+            const DictNode* disp = find_exact(n.sub, "displacement");
+            if (!disp) fail(path, "inverseDistance: missing displacement");
+            const auto& tk = disp->toks;
+            size_t i = 0;
+            if (i < tk.size() && tk[i] == "table") ++i;
+            while (i < tk.size() && tk[i] != "(") ++i;
+            ++i;
+            bool ok = true;
+            try {
+                while (i < tk.size() && tk[i] == "(") {
+                    ++i;
+                    const double t0 = std::stod(tk[i++]);
+                    if (!c.motion.idTimes.empty() && t0 <= c.motion.idTimes.back()) { ok = false; break; }
+                    if (i >= tk.size() || tk[i] != "(") { ok = false; break; }
+                    ++i;
+                    Vec3 v{0, 0, 0};
+                    double vx = std::stod(tk[i++]); double vy = std::stod(tk[i++]); double vz = std::stod(tk[i++]);
+                    v.x = vx; v.y = vy; v.z = vz;
+                    if (i < tk.size() && tk[i] == ")") ++i;
+                    c.motion.idTimes.push_back(t0);
+                    c.motion.idVals.push_back(v.x); c.motion.idVals.push_back(v.y); c.motion.idVals.push_back(v.z);
+                    if (i < tk.size() && tk[i] == ")") ++i;
+                    while (i < tk.size() && tk[i] == ",") ++i;
+                }
+            } catch (...) { ok = false; }
+            if (!ok || c.motion.idTimes.empty())
+                fail(path, "inverseDistance: bad displacement table (expect table ((t (x y z)) ...))");
+            return;
+        }
         if (n.isDict && n.key == "deformation") {
             c.motion.enabled = true;
             c.motion.deformation = true;

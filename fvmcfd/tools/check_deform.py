@@ -41,7 +41,18 @@ def main():
         md = max(abs(a - b) for a, b in zip(p1, p2))
         good = finite and md < 0.05
         print(("PASS" if good else "FAIL"), "cavity_deform 20 steps: finite=%s max|dp| vs base=%.4g" % (finite, md))
-        sys.exit(0 if good else 1)
+        ok = good
+
+        # inverseDistance motion solver: movingWall displaced by the table
+        d3 = run(exe, os.path.join(root, "cases", "invdist_cavity"), 20, os.path.join(td, "invdist"))
+        p3 = last_p(d3)
+        if not p3 or len(p3) != len(p2):
+            print("FAIL invdist_cavity: field read failed"); sys.exit(1)
+        finite3 = all(math.isfinite(x) for x in p3)
+        md3 = max(abs(a - b) for a, b in zip(p3, p2))
+        good3 = finite3 and md3 > 0.05
+        print(("PASS" if good3 else "FAIL"), "invdist_cavity 20 steps: finite=%s max|dp| vs base=%.4g (motion active)" % (finite3, md3))
+        sys.exit(0 if (ok and good3) else 1)
 
 if __name__ == "__main__":
     main()

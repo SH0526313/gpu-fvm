@@ -545,6 +545,13 @@ private:
     PolyMesh deformMesh_;
     std::vector<Vec3> deformBasePoints_;
     DBuf<float> cfPreX_, cfPreY_, cfPreZ_;
+    bool inverseDistanceMotion_ = false;
+    std::vector<int> idMovingPatchIds_;
+    std::vector<int> idMoveFaces_;
+    std::vector<Vec3> idMoveCentres_;
+    std::vector<char> idPointKind_;          // 0 interior, 1 moving patch point, 2 fixed boundary point
+    std::vector<double> idWeights_;          // dense [nPoints * nMvFaces] (interior points)
+    std::vector<double> idTimes_, idVals_;
     DBuf<float> volSrc_;   // ALE volume-change source: (Vold - Vnew)/dt for the pressure RHS
     DBuf<float> inP_, inK_, inOm_;
     DBuf<float> p_, pb_, vfP_, refP_;
@@ -626,6 +633,8 @@ private:
     void rotateTo(double theta);
     void translateTo(double t);
     void deformTo(double t);
+    void inverseDistanceTo(double t);
+    void applyDeformedPoints();
     void updateRotDescriptors(double thetaMesh, double t);
     void amiConservePhi();
     void amiExchangeScalar(DBuf<float>& cellFld, DBuf<float>& inRef, const int* bc, int amiCode);
@@ -1011,12 +1020,62 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
         transVel_[0] = fc.motion.translationVel.x; transVel_[1] = fc.motion.translationVel.y; transVel_[2] = fc.motion.translationVel.z;
         deformMotion_ = fc.motion.deformation;
         deformAmp_ = fc.motion.deformAmp; deformOmega_ = fc.motion.deformOmega; deformDir_ = fc.motion.deformDir;
+        inverseDistanceMotion_ = fc.motion.inverseDistance;
+        idTimes_ = fc.motion.idTimes; idVals_ = fc.motion.idVals;
         if (deformMotion_) { deformMesh_ = fc.mesh; deformBasePoints_ = fc.mesh.points; }
-        if (deformMotion_ && (!fc.mesh.faceRotAngle.empty() || !fc.mesh.amiRowPtr.empty()))
+        if (inverseDistanceMotion_) {
+            deformMesh_ = fc.mesh;
+            deformBasePoints_ = fc.mesh.points;
+            const auto& mm = fc.mesh;
+            const size_t npts = deformBasePoints_.size();
+            idPointKind_.assign(npts, 0);
+            for (const auto& mn : fc.motion.idMovingPatches) {
+                int pid = -1;
+                for (size_t pi = 0; pi < mm.patches.size(); ++pi)
+                    if (mm.patches[pi].name == mn) { pid = static_cast<int>(pi); break; }
+                if (pid < 0) throw std::runtime_error("inverseDistance: moving patch '" + mn + "' not found");
+                idMovingPatchIds_.push_back(pid);
+            }
+            for (size_t pi = 0; pi < mm.patches.size(); ++pi) {
+                const auto& P = mm.patches[pi];
+                bool isMove = false;
+                for (int idp : idMovingPatchIds_) if (idp == static_cast<int>(pi)) isMove = true;
+                const bool isFixedBoundary = !isMove && (lowerStr(P.type) != "empty");
+                for (int f = P.startFace; f < P.startFace + P.nFaces; ++f) {
+                    if (isMove) idMoveFaces_.push_back(f);
+                    for (int j = mm.faceStart[f]; j < mm.faceStart[f + 1]; ++j) {
+                        const int v = mm.faceVerts[j];
+                        if (isMove) idPointKind_[static_cast<size_t>(v)] = 1;
+                        else if (isFixedBoundary && idPointKind_[static_cast<size_t>(v)] == 0) idPointKind_[static_cast<size_t>(v)] = 2;
+                    }
+                }
+            }
+            for (int f : idMoveFaces_) {
+                Vec3 c{0, 0, 0};
+                const int s0 = mm.faceStart[f], e0 = mm.faceStart[f + 1];
+                for (int j = s0; j < e0; ++j) c = c + deformBasePoints_[mm.faceVerts[j]];
+                idMoveCentres_.push_back(c * (1.0 / (e0 - s0)));
+            }
+            const size_t nmv = idMoveFaces_.size();
+            idWeights_.assign(npts * nmv, 0.0);
+            for (size_t ip = 0; ip < npts; ++ip) {
+                if (idPointKind_[ip] != 0 || nmv == 0) continue;
+                double sum = 0.0;
+                for (size_t kf = 0; kf < nmv; ++kf) {
+                    const Vec3 dvp = deformBasePoints_[ip] - idMoveCentres_[kf];
+                    const double d2 = dvp.x * dvp.x + dvp.y * dvp.y + dvp.z * dvp.z;
+                    const double w = 1.0 / std::max(d2, 1e-30);
+                    idWeights_[ip * nmv + kf] = w;
+                    sum += w;
+                }
+                if (sum > 0.0) for (size_t kf = 0; kf < nmv; ++kf) idWeights_[ip * nmv + kf] /= sum;
+            }
+        }
+        if ((deformMotion_ || inverseDistanceMotion_) && (!fc.mesh.faceRotAngle.empty() || !fc.mesh.amiRowPtr.empty()))
             throw std::runtime_error("deformation motion is not supported together with rotational cyclic or cyclicAMI");
-        if (deformMotion_ && !fc.mesh.faceShift.empty())
+        if ((deformMotion_ || inverseDistanceMotion_) && !fc.mesh.faceShift.empty())
             throw std::runtime_error("deformation motion is not supported together with translational cyclic (faceShift)");
-        if (deformMotion_) {
+        if (deformMotion_ || inverseDistanceMotion_) {
             for (const auto& pd2 : fc.mesh.patches) { (void)pd2; }
             for (size_t pi2 = 0; pi2 < fc_.U.bc.size(); ++pi2)
                 if (lowerStr(fc_.U.bc[pi2].type) == "flowrateinletvelocity")
@@ -1341,7 +1400,7 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     }
     if (fc_.haveThermo) rhoThermo_.alloc(nCells_, true);
     comp_ = fc_.haveThermo && haveT_;
-    if (deformMotion_ && comp_ && !steady_) throw std::runtime_error("compressible transient + mesh deformation is not supported (ddt volume terms)");
+    if ((deformMotion_ || inverseDistanceMotion_) && comp_ && !steady_) throw std::runtime_error("compressible transient + mesh deformation is not supported (ddt volume terms)");
     transonic_ = comp_ && fc_.pimple.transonic;
     if (comp_) { muEff_.alloc(nCells_, true); muB_.alloc(nBF_, true); rAUeff_.alloc(nCells_, true); rhof_.alloc(nFaces_, true); rhoOld_.alloc(nCells_, true); pSrc_.alloc(nCells_, true); pOld_.alloc(nCells_, true); pWorkSrc_.alloc(nCells_, true); phiVol_.alloc(nFaces_, true); }
 
@@ -1452,6 +1511,47 @@ void Simulation::deformTo(double t)
         const double q = p.x * dx + p.y * dy + p.z * dz;
         deformMesh_.points[i] = Vec3{p.x + f * q * dx, p.y + f * q * dy, p.z + f * q * dz};
     }
+    applyDeformedPoints();
+}
+
+void Simulation::inverseDistanceTo(double t)
+{
+    if (!inverseDistanceMotion_) return;
+    double dv[3] = {0.0, 0.0, 0.0};
+    const size_t nt = idTimes_.size();
+    if (nt > 0) {
+        if (t <= idTimes_[0]) { for (int c = 0; c < 3; ++c) dv[c] = idVals_[c]; }
+        else if (t >= idTimes_[nt - 1]) { for (int c = 0; c < 3; ++c) dv[c] = idVals_[(nt - 1) * 3 + c]; }
+        else {
+            size_t k = 0;
+            while (k + 1 < nt && idTimes_[k + 1] < t) ++k;
+            const double t0 = idTimes_[k], t1 = idTimes_[k + 1];
+            const double a = (t - t0) / std::max(t1 - t0, 1e-30);
+            for (int c = 0; c < 3; ++c) {
+                const double v0 = idVals_[k * 3 + c], v1 = idVals_[(k + 1) * 3 + c];
+                dv[c] = v0 + a * (v1 - v0);
+            }
+        }
+    }
+    const size_t npts = deformBasePoints_.size();
+    const size_t nmv = idMoveFaces_.size();
+    for (size_t ip = 0; ip < npts; ++ip) {
+        Vec3 d{0.0, 0.0, 0.0};
+        if (idPointKind_[ip] == 1) {
+            d = Vec3{dv[0], dv[1], dv[2]};
+        } else if (idPointKind_[ip] == 0 && nmv > 0) {
+            const double* w = &idWeights_[ip * nmv];
+            double sx = 0.0, sy = 0.0, sz = 0.0;
+            for (size_t kf = 0; kf < nmv; ++kf) { sx += w[kf] * dv[0]; sy += w[kf] * dv[1]; sz += w[kf] * dv[2]; }
+            d = Vec3{sx, sy, sz};
+        }
+        deformMesh_.points[ip] = deformBasePoints_[ip] + d;
+    }
+    applyDeformedPoints();
+}
+
+void Simulation::applyDeformedPoints()
+{
     MeshGeom g = computeMeshGeom(deformMesh_);
     for (const auto& P : deformMesh_.patches) {
         if (lowerStr(P.type) != "empty") continue;
@@ -1542,7 +1642,7 @@ void Simulation::updateRotDescriptors(double thetaMesh, double t)
 
 void Simulation::meshVelocity(double t, double thetaPrev)
 {
-    if (deformMotion_) {
+    if (deformMotion_ || inverseDistanceMotion_) {
         G_ = buildGeomView();
         launch_mesh_velocity_disp(G_, cfPreX_.p, cfPreY_.p, cfPreZ_.p, static_cast<float>(dt_),
                                   phiG_.p, ugx_.p, ugy_.p, ugz_.p);
@@ -1973,7 +2073,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     for (int no = 0; no <= nNonOrthe_; ++no) {
     launch_pressure_assemble(G_, comp_ ? rAUeff_.p : rAU_.p, phiHbyA_.p, vfP_.p, refP_.p, gP_.p,
                              pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p,
-                             (comp_ && !steady_) ? pSrc_.p : (deformMotion_ ? volSrc_.p : nullptr),
+                             (comp_ && !steady_) ? pSrc_.p : ((deformMotion_ || inverseDistanceMotion_) ? volSrc_.p : nullptr),
                              (comp_ && !steady_) ? T_.p : nullptr, static_cast<float>(fc_.Rgas), pOld_.p,
                              static_cast<float>(dt_), transonic_ ? phid_.p : nullptr,
                              transonic_ ? static_cast<float>(fc_.pAbs) : 0.0f);
@@ -2834,15 +2934,15 @@ void Simulation::run()
     const double theta0 = motion_.angleAt(startTime_);
     prevTheta_ = theta0;
     if (motion_.enabled) {
-        if (deformMotion_) {
+        if (deformMotion_ || inverseDistanceMotion_) {
             cfPreX_.alloc(nFaces_, false); cfPreY_.alloc(nFaces_, false); cfPreZ_.alloc(nFaces_, false);
-            deformTo(startTime_);
+            if (deformMotion_) deformTo(startTime_); else inverseDistanceTo(startTime_);
             launch_copy(cfx_.p, cfPreX_.p, nFaces_);
             launch_copy(cfy_.p, cfPreY_.p, nFaces_);
             launch_copy(cfz_.p, cfPreZ_.p, nFaces_);
         } else rotateTo(theta0);
     }
-    if (motion_.enabled && haveFaceRot_ && !deformMotion_) updateRotDescriptors(theta0, startTime_);
+    if (motion_.enabled && haveFaceRot_ && !deformMotion_ && !inverseDistanceMotion_) updateRotDescriptors(theta0, startTime_);
     // Restart: reconstruct the mesh flux of the PREVIOUS time step (average angle velocity
     // over [startTime-dt, startTime], evaluated on the startTime geometry) so that the
     // ddtCorr flux of the first restarted step matches a continuous run.
@@ -2963,18 +3063,18 @@ void Simulation::run()
         // --- mesh motion to tNew ---
         if (motion_.enabled) {
             const double thetaNew = motion_.angleAt(tNew);
-            if (deformMotion_) {
+            if (deformMotion_ || inverseDistanceMotion_) {
                 launch_copy(cfx_.p, cfPreX_.p, nFaces_);
                 launch_copy(cfy_.p, cfPreY_.p, nFaces_);
                 launch_copy(cfz_.p, cfPreZ_.p, nFaces_);
-                deformTo(tNew);
+                if (deformMotion_) deformTo(tNew); else inverseDistanceTo(tNew);
             } else {
                 rotateTo(thetaNew);
                 if (translationalMotion_) translateTo(tNew);
                 if (haveFaceRot_) updateRotDescriptors(thetaNew, tNew);
             }
             meshVelocity(tNew, prevTheta_);
-            if (fc_.pimple.correctPhi && (std::fabs(thetaNew - prevTheta_) > 1e-12 || translationalMotion_ || deformMotion_)) {
+            if (fc_.pimple.correctPhi && (std::fabs(thetaNew - prevTheta_) > 1e-12 || translationalMotion_ || deformMotion_ || inverseDistanceMotion_)) {
                 const auto tc0 = Clock::now();
                 correctPhiForMesh();
                 const double d = std::chrono::duration<double>(Clock::now() - tc0).count();

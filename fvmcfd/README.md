@@ -269,6 +269,13 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **AMI 缺省 transformType 推断（2026-12-25）**：两 patch 都未写 transformType、且面积加权平均法向平面度 >0.9 时，用 `n_A → −n_B` 推旋转：轴 = normalize(n_A×(−n_B))、θ = atan2(|cross|, dot)，再由 `R(ca−c)+c = cb` 的 2D 逆解（Δ=2(1−cosθ)）求轴线垂足 c，残差校验；否则保持平移回退。同轮修：AMI 3D bbox 剔除加 1e−12 相对容差（旋转后面坐标 −2.5e−23 与 A 的 0 精确比较被误剔 → 一个面 coverage=0 → 之前直接 fail）。验：新 `cases/ami_rotation`（cyclic→cyclicAMI、无 transformType）：`FVMCFD_AMI_DEBUG` 打印推理 axis=(0 0 1) centre≈0 θ=1.571；`check_ami.py` 新检查 T=[0.186,0.471,0.7088,0.9128] 与 rotcyc 参考一致、θ 向均匀；全套 11 项 check PASS。
 
+
+**inverseDistance 动网格 solver（2026-12-25）**：`dynamicMeshDict` 新 subdict
+```
+inverseDistance { movingPatches ( movingWall ); displacement table ((0 (0 0 0)) (0.1 (0 0.02 0))); }
+```
+moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary 点 0；内部点用移动面中心的 `1/d²` 逆距离权重（初始化时预计算归一化权重）；得到新点位置后走统一 `applyDeformedPoints`（重算 MeshGeom + 上传、volSrc、lesDelta）；mesh velocity 同 deformation（`k_mesh_velocity_disp`），每步 correctPhi。与 rotational cyclic / cyclicAMI / translational cyclic / flowRateInlet / comp 瞬态互斥（throw）。验：`cases/invdist_cavity`（cavity movingWall 上移 0.02 @ t=0.1）20 步 finite，p maxdiff vs 静态基线 0.3246（运动生效）；`check_deform.py` 已加该检查；全套 check PASS。
+
 ## 3. 命令行
 
 ```
