@@ -771,12 +771,23 @@ void merge_cyclic_patches(PolyMesh& m, const std::string& ctx)
         newStart.push_back(static_cast<int>(newVerts.size()));
     };
     for (int f = 0; f < nInt0; ++f) { addFace(f); newOwner.push_back(m.owner[f]); newNeigh.push_back(m.neighbour[f]); }
-    for (const auto& fp : matched) {
-        // keep the A-face vertex order: its normal (outward of owner A) points to the
-        // shifted neighbour centre when faceShift = -translation is applied in mesh_geom
-        addFace(fp.first);
-        newOwner.push_back(m.owner[fp.first]);
-        newNeigh.push_back(m.owner[fp.second]);
+    for (size_t k = 0; k < matched.size(); ++k) {
+        const auto& fp = matched[k];
+        const int oa = m.owner[fp.first], ob = m.owner[fp.second];
+        if (oa <= ob) {
+            // keep the A-face vertex order: its outward normal (owner A) points to the
+            // shifted neighbour centre when faceShift = -translation is applied in mesh_geom
+            addFace(fp.first);
+            newOwner.push_back(oa);
+            newNeigh.push_back(ob);
+        } else {
+            // swap so owner < neighbour (OpenFOAM upper-triangular order): use the B face
+            // and the opposite shift (neighbour centre now shifted the other way)
+            addFace(fp.second);
+            newOwner.push_back(ob);
+            newNeigh.push_back(oa);
+            matchedShift[k] = Vec3{-matchedShift[k].x, -matchedShift[k].y, -matchedShift[k].z};
+        }
     }
     for (int f : keepB) { addFace(f); newOwner.push_back(m.owner[f]); }
 
