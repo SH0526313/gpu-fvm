@@ -61,7 +61,7 @@ momentumSource1
     force   (fx fy fz);     // 盒内总力 [N]，按 cell 体积均匀分（force/V_box 的密度 * V_cell 加到动量 RHS）
 }
 ```
-按 cell centre 落在 box 内选域（不用 cellZones）。测试：稳态 cavity 中央 0.4–0.6 盒加 (0,0.5,0) N → Umax 0.888→25.3，残差收敛（res_p 6e-6、res_U 0.0457 平台）。
+选域：boxMin/boxMax 框，或 `cellZone <name>;`（读 `constant/polyMesh/cellZones`，按 zone 内 cell 列表）。测试：稳态 cavity 中央 0.4–0.6 盒加 (0,0.5,0) N → Umax 0.888→25.3，残差收敛（res_p 6e-6、res_U 0.0457 平台）。
 **porousSource 已加（同 fvOptions 最小子集）**：
 ```
 porous1
@@ -88,7 +88,10 @@ fan1
 }
 ```
 每步在盒内按体积平均法向速度 U_n 求 Q = area*U_n，再求 Δp，力密度 = Δp*area/V_box 沿 axis 加到 RHS。测试：稳态 cavity 中央盒 axis=x、area=.01、dp0=1Pa → Umax 0.888→2.62、mean 0.152→0.608。
-待做：porous jump（薄面）、cellZone 选区。
+待做：porous jump（薄面/挡板）。
+
+
+**cellZones 选区（2026-12-24）**：`foam_io` 读 `constant/polyMesh/cellZones`（cellLabels 列表，格式同 OpenFOAM）；`momentumSource/porousSource/fanSource` 都支持 `cellZone <name>;` 替代 box。选区以 per-source per-cell mask（int，nSrc×nCells）送 GPU kernel（`launch_momentum_source_sel` / `launch_porous_source_sel`）。测试：cavity 写 cellZones all=1024 格 + momentumSource cellZone all force (0 1 0) → Umax 1.015、mean 0.445（box 版同盒结果逐位一致：25.3046/7.2692）。
 
 ## 3. 命令行
 

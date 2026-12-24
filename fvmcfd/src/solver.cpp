@@ -464,6 +464,8 @@ private:
     std::vector<double> fanVbox_;
     std::vector<float> fanSpec_;
     DBuf<float> fanSpecD_;
+    std::vector<int> srcSel_, porSel_, fanSel_;
+    DBuf<int> srcSelD_, porSelD_, fanSelD_;
 
     GpuGeom G_;
     LduMatrixView momView_{}, pView_{}, scView_{};
@@ -698,51 +700,83 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
 
     // forces
     force_ = fc.force;
-    // volumetric momentum sources (constant/fvOptions box subset)
+    // volumetric momentum sources (constant/fvOptions; box or cellZone selection)
     sources_ = fc.sources;
+    auto zoneCells = [&](const std::string& nm) -> const std::vector<int>* {
+        if (nm.empty()) return nullptr;
+        for (const auto& z : fc_.mesh.cellZones) if (z.name == nm) return &z.cells;
+        return nullptr;
+    };
     for (const auto& s : sources_) {
+        const std::vector<int>* zc = zoneCells(s.cellZone);
         double vol = 0.0;
-        for (int i = 0; i < nCells_; ++i) {
-            const Vec3& c = mg_.cellCentre[i];
-            if (c.x >= s.boxMin.x && c.x <= s.boxMax.x && c.y >= s.boxMin.y && c.y <= s.boxMax.y &&
-                c.z >= s.boxMin.z && c.z <= s.boxMax.z)
-                vol += mg_.cellVolume[i];
+        std::vector<int> cells;
+        if (zc) {
+            for (int c : *zc) if (c >= 0 && c < nCells_) { cells.push_back(c); vol += mg_.cellVolume[c]; }
+        } else {
+            for (int ii = 0; ii < nCells_; ++ii) {
+                const Vec3& c = mg_.cellCentre[ii];
+                if (c.x >= s.boxMin.x && c.x <= s.boxMax.x && c.y >= s.boxMin.y && c.y <= s.boxMax.y &&
+                    c.z >= s.boxMin.z && c.z <= s.boxMax.z) { cells.push_back(ii); vol += mg_.cellVolume[ii]; }
+            }
         }
         if (vol <= 0.0) continue;
         const float d[9] = {static_cast<float>(s.boxMin.x), static_cast<float>(s.boxMin.y), static_cast<float>(s.boxMin.z),
                             static_cast<float>(s.boxMax.x), static_cast<float>(s.boxMax.y), static_cast<float>(s.boxMax.z),
                             static_cast<float>(s.force.x / vol), static_cast<float>(s.force.y / vol), static_cast<float>(s.force.z / vol)};
+        const size_t sidx = srcSpec_.size() / 9;
         srcSpec_.insert(srcSpec_.end(), d, d + 9);
+        srcSel_.insert(srcSel_.end(), (size_t)nCells_, 0);
+        for (int c : cells) srcSel_[sidx * (size_t)nCells_ + c] = 1;
     }
-    if (!srcSpec_.empty()) srcSpecD_.up(srcSpec_);
+    if (!srcSpec_.empty()) { srcSpecD_.up(srcSpec_); srcSelD_.up(srcSel_); }
     porous_ = fc.porous;
     for (const auto& ps : porous_) {
         const float d[8] = {static_cast<float>(ps.boxMin.x), static_cast<float>(ps.boxMin.y), static_cast<float>(ps.boxMin.z),
                             static_cast<float>(ps.boxMax.x), static_cast<float>(ps.boxMax.y), static_cast<float>(ps.boxMax.z),
                             static_cast<float>(ps.d), static_cast<float>(ps.f)};
+        const size_t pidx = porSpec_.size() / 8;
         porSpec_.insert(porSpec_.end(), d, d + 8);
+        porSel_.insert(porSel_.end(), (size_t)nCells_, 0);
+        const std::vector<int>* zc = zoneCells(ps.cellZone);
+        if (zc) {
+            for (int c : *zc) if (c >= 0 && c < nCells_) porSel_[pidx * (size_t)nCells_ + (size_t)c] = 1;
+        } else {
+            for (int ii = 0; ii < nCells_; ++ii) {
+                const Vec3& c = mg_.cellCentre[ii];
+                if (c.x >= ps.boxMin.x && c.x <= ps.boxMax.x && c.y >= ps.boxMin.y && c.y <= ps.boxMax.y &&
+                    c.z >= ps.boxMin.z && c.z <= ps.boxMax.z) porSel_[pidx * (size_t)nCells_ + (size_t)ii] = 1;
+            }
+        }
     }
-    if (!porSpec_.empty()) porSpecD_.up(porSpec_);
+    if (!porSpec_.empty()) { porSpecD_.up(porSpec_); porSelD_.up(porSel_); }
     fan_ = fc.fan;
     for (auto& fs : fan_) {
         const double an = std::sqrt(fs.axis.x * fs.axis.x + fs.axis.y * fs.axis.y + fs.axis.z * fs.axis.z);
         if (an > 0.0) { fs.axis.x /= an; fs.axis.y /= an; fs.axis.z /= an; }
         std::vector<int> cells; double vb = 0.0;
-        for (int i = 0; i < nCells_; ++i) {
-            const Vec3& c = mg_.cellCentre[i];
-            if (c.x >= fs.boxMin.x && c.x <= fs.boxMax.x && c.y >= fs.boxMin.y && c.y <= fs.boxMax.y &&
-                c.z >= fs.boxMin.z && c.z <= fs.boxMax.z) { cells.push_back(i); vb += mg_.cellVolume[i]; }
+        const std::vector<int>* zc = zoneCells(fs.cellZone);
+        if (zc) {
+            for (int c : *zc) if (c >= 0 && c < nCells_) { cells.push_back(c); vb += mg_.cellVolume[c]; }
+        } else {
+            for (int ii = 0; ii < nCells_; ++ii) {
+                const Vec3& c = mg_.cellCentre[ii];
+                if (c.x >= fs.boxMin.x && c.x <= fs.boxMax.x && c.y >= fs.boxMin.y && c.y <= fs.boxMax.y &&
+                    c.z >= fs.boxMin.z && c.z <= fs.boxMax.z) { cells.push_back(ii); vb += mg_.cellVolume[ii]; }
+            }
         }
         fanCells_.push_back(cells); fanVbox_.push_back(vb);
     }
     if (!fan_.empty()) {
         fanSpec_.assign(9 * fan_.size(), 0.0f);
+        fanSel_.assign((size_t)fan_.size() * (size_t)nCells_, 0);
         for (size_t k = 0; k < fan_.size(); ++k) {
             float* q = &fanSpec_[9 * k];
             q[0] = static_cast<float>(fan_[k].boxMin.x); q[1] = static_cast<float>(fan_[k].boxMin.y); q[2] = static_cast<float>(fan_[k].boxMin.z);
             q[3] = static_cast<float>(fan_[k].boxMax.x); q[4] = static_cast<float>(fan_[k].boxMax.y); q[5] = static_cast<float>(fan_[k].boxMax.z);
+            for (int c : fanCells_[k]) fanSel_[k * (size_t)nCells_ + (size_t)c] = 1;
         }
-        fanSpecD_.up(fanSpec_);
+        fanSpecD_.up(fanSpec_); fanSelD_.up(fanSel_);
     }
     if (opt.uInf >= 0.0) force_.magUInf = opt.uInf;
 
@@ -1196,9 +1230,9 @@ void Simulation::momentumSolve(bool finalOuter)
                              mDiag_.p, mUpper_.p, mLower_.p, mRhsX_.p, mRhsY_.p, mRhsZ_.p);
     launch_make_solve_rhs(G_, mRhsX_.p, mRhsY_.p, mRhsZ_.p, gP_.p, srhsX_.p, srhsY_.p, srhsZ_.p);
     if (!srcSpec_.empty())
-        launch_momentum_source_box(G_, srcSpecD_.p, static_cast<int>(srcSpec_.size() / 9), srhsX_.p, srhsY_.p, srhsZ_.p);
+        launch_momentum_source_sel(G_, srcSpecD_.p, srcSelD_.p, static_cast<int>(srcSpec_.size() / 9), srhsX_.p, srhsY_.p, srhsZ_.p);
     if (!porSpec_.empty())
-        launch_porous_source_box(G_, porSpecD_.p, static_cast<int>(porSpec_.size() / 8), static_cast<float>(rho_ * nu_), static_cast<float>(rho_), Ux_.p, Uy_.p, Uz_.p, mDiag_.p);
+        launch_porous_source_sel(G_, porSpecD_.p, porSelD_.p, static_cast<int>(porSpec_.size() / 8), static_cast<float>(rho_ * nu_), static_cast<float>(rho_), Ux_.p, Uy_.p, Uz_.p, mDiag_.p);
     if (!fan_.empty()) {
         std::vector<float> hx(nCells_), hy(nCells_), hz(nCells_);
         Ux_.dl(hx.data()); Uy_.dl(hy.data()); Uz_.dl(hz.data());
@@ -1217,7 +1251,7 @@ void Simulation::momentumSolve(bool finalOuter)
             q[8] = static_cast<float>(fd * fs.axis.z);
         }
         fanSpecD_.up(fanSpec_);
-        launch_momentum_source_box(G_, fanSpecD_.p, static_cast<int>(fan_.size()), srhsX_.p, srhsY_.p, srhsZ_.p);
+        launch_momentum_source_sel(G_, fanSpecD_.p, fanSelD_.p, static_cast<int>(fan_.size()), srhsX_.p, srhsY_.p, srhsZ_.p);
     }
     LduSolverParams prm;
     prm.maxIter = opt_.maxIterU;

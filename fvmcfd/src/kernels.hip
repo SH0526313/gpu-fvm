@@ -1433,4 +1433,47 @@ void launch_porous_source_box(const GpuGeom& G, const float* spec, int nSrc, flo
     k_porous_source_box<<<gridFor(G.nCells), kBlock>>>(G, spec, nSrc, mu, rho, Ux, Uy, Uz, diag);
 }
 
+
+__global__ void k_momentum_source_sel(GpuGeom G, const float* spec, const int* sel, int nSrc,
+                                      float* rhsX, float* rhsY, float* rhsZ)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    for (int s = 0; s < nSrc; ++s) {
+        if (!sel[(long long)s * G.nCells + P]) continue;
+        const float* q = spec + 9 * s;
+        const float V = G.V[P];
+        rhsX[P] += q[6] * V;
+        rhsY[P] += q[7] * V;
+        rhsZ[P] += q[8] * V;
+    }
+}
+
+void launch_momentum_source_sel(const GpuGeom& G, const float* spec, const int* sel, int nSrc,
+                                float* rhsX, float* rhsY, float* rhsZ)
+{
+    if (nSrc <= 0) return;
+    k_momentum_source_sel<<<gridFor(G.nCells), kBlock>>>(G, spec, sel, nSrc, rhsX, rhsY, rhsZ);
+}
+
+__global__ void k_porous_source_sel(GpuGeom G, const float* spec, const int* sel, int nSrc, float mu, float rho,
+                                    const float* Ux, const float* Uy, const float* Uz, float* diag)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    const float um = sqrtf(Ux[P] * Ux[P] + Uy[P] * Uy[P] + Uz[P] * Uz[P]);
+    for (int s = 0; s < nSrc; ++s) {
+        if (!sel[(long long)s * G.nCells + P]) continue;
+        const float* q = spec + 8 * s;
+        diag[P] += (mu * q[6] + 0.5f * rho * q[7] * um) * G.V[P];
+    }
+}
+
+void launch_porous_source_sel(const GpuGeom& G, const float* spec, const int* sel, int nSrc, float mu, float rho,
+                              const float* Ux, const float* Uy, const float* Uz, float* diag)
+{
+    if (nSrc <= 0) return;
+    k_porous_source_sel<<<gridFor(G.nCells), kBlock>>>(G, spec, sel, nSrc, mu, rho, Ux, Uy, Uz, diag);
+}
+
 }  // namespace fvmcfd

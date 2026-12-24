@@ -185,6 +185,9 @@ void launch_nut_boundary(const GpuGeom& G, const int* bcTypeNut, const float* nu
 void launch_momentum_source_box(const GpuGeom& G, const float* spec, int nSrc, float* rhsX, float* rhsY, float* rhsZ);
 void launch_porous_source_box(const GpuGeom& G, const float* spec, int nSrc, float mu, float rho,
                              const float* Ux, const float* Uy, const float* Uz, float* diag);
+void launch_momentum_source_sel(const GpuGeom& G, const float* spec, const int* sel, int nSrc, float* rhsX, float* rhsY, float* rhsZ);
+void launch_porous_source_sel(const GpuGeom& G, const float* spec, const int* sel, int nSrc, float mu, float rho,
+                              const float* Ux, const float* Uy, const float* Uz, float* diag);
 void launch_sst_bounds(const GpuGeom& G, float* k, float* omega, float nu, float kMin);
 void launch_k_sources(const GpuGeom& G, const float* k, const float* omega, const float* gbyNu,
                       const float* nutOld, const float* divU, float* srcK, float* sinkK);

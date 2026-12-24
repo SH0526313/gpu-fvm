@@ -613,6 +613,45 @@ void read_boundary(const std::string& path, PolyMesh& mesh)
     expect_char(lx, path, ')', "after patch list");
 }
 
+void read_cell_zones(const std::string& path, PolyMesh& mesh)
+{
+    std::string buf;
+    if (!read_file(path, buf)) return;   // optional file
+    Lexer lx(buf, path);
+    read_foamfile_header(lx, path);
+    const long long n = expect_int(lx, path, "number of cellZones");
+    if (n < 0 || n > (1ll << 16)) fail(path, "invalid cellZone count");
+    expect_char(lx, path, '(', "before cellZone list");
+    mesh.cellZones.clear();
+    for (long long z = 0; z < n; ++z) {
+        const Token nt = lx.next();
+        if (!(nt.kind == Token::Word || nt.kind == Token::String))
+            fail(path, "expected cellZone name");
+        const std::string name(nt.text);
+        const Token b = lx.next();
+        if (!(b.kind == Token::Punct && b.punct == '{')) fail(path, "cellZone '" + name + "': expected '{'");
+        Dict zd;
+        parse_dict(lx, path + ": cellZone " + name, zd, true);
+        PolyMesh::CellZone cz; cz.name = name;
+        for (const DictNode& e : zd) {
+            if (e.isDict || e.key != "cellLabels") continue;
+            // toks: may be ["List<label>", "<count>", "(", labels..., ")"]
+            size_t i = 0;
+            while (i < e.toks.size() && e.toks[i] != "(") ++i;
+            if (i < e.toks.size()) {
+                ++i;
+                long long guard = 0;
+                for (; i < e.toks.size() && e.toks[i] != ")"; ++i) {
+                    long long v = 0;
+                    if (to_int(e.toks[i], v)) { cz.cells.push_back(static_cast<int>(v)); ++guard; }
+                }
+            }
+        }
+        mesh.cellZones.push_back(std::move(cz));
+    }
+    expect_char(lx, path, ')', "after cellZone list");
+}
+
 void finalize_topology(PolyMesh& m, const std::string& ctx)
 {
     if (m.nFaces != static_cast<int>(m.owner.size()))
@@ -1407,6 +1446,7 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
         }
     }
     read_boundary(meshDir + "/boundary", m);
+    read_cell_zones(meshDir + "/cellZones", m);
     finalize_topology(m, meshDir);
 
     c.U = read_field_file(timeDir + "/U", "U", 3, m, true);
@@ -1430,12 +1470,14 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
             MomentumSourceSettings s; s.name = n.key;
             const std::string ctx = "fvOptions:" + n.key;
             if (const DictNode* t = find_exact(n.sub, "type")) s.type = node_word(*t, ctx);
+            if (const DictNode* v = find_exact(n.sub, "cellZone")) s.cellZone = node_word(*v, ctx);
             if (const DictNode* v = find_exact(n.sub, "boxMin")) s.boxMin = node_vec3(*v, ctx);
             if (const DictNode* v = find_exact(n.sub, "boxMax")) s.boxMax = node_vec3(*v, ctx);
             if (const DictNode* v = find_exact(n.sub, "force")) s.force = node_vec3(*v, ctx);
             if (s.type == "momentumSource") c.sources.push_back(s);
             if (s.type == "porousSource") {
                 PorousSourceSettings ps; ps.name = n.key;
+                if (const DictNode* v = find_exact(n.sub, "cellZone")) ps.cellZone = node_word(*v, ctx);
                 if (const DictNode* v = find_exact(n.sub, "boxMin")) ps.boxMin = node_vec3(*v, ctx);
                 if (const DictNode* v = find_exact(n.sub, "boxMax")) ps.boxMax = node_vec3(*v, ctx);
                 if (const DictNode* v = find_exact(n.sub, "d")) ps.d = node_scalar(*v, ctx);
@@ -1444,6 +1486,7 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
             }
             if (s.type == "fanSource") {
                 FanSourceSettings fs; fs.name = n.key;
+                if (const DictNode* v = find_exact(n.sub, "cellZone")) fs.cellZone = node_word(*v, ctx);
                 if (const DictNode* v = find_exact(n.sub, "boxMin")) fs.boxMin = node_vec3(*v, ctx);
                 if (const DictNode* v = find_exact(n.sub, "boxMax")) fs.boxMax = node_vec3(*v, ctx);
                 if (const DictNode* v = find_exact(n.sub, "axis")) fs.axis = node_vec3(*v, ctx);
