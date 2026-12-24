@@ -324,6 +324,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **可压缩动量 ddt 改为守恒形式（2026-12-25）**：OF `isothermalFluid` 动量用 `fvm::ddt(rho,U)` → (rho·U − rhoOld·U_old)/dt；我们原来是 rho·V/dt·(U−U_old)（非守恒，缺 rhoOld·U_old）。`k_momentum_assemble` 加 `rhoOld` 参数：Euler 旧时项用 `rhoOld·U_old`；backward 用 rhoOld 近似（无 rhoOld2）；不可压 rhoOld=nullptr 退回 rho。comp_duct `check_transonic` 0.0021 → 0.000735；13 项全 PASS。喷管三变体 100 步仍 NaN → 不是喷管发散主因。
 
+
+**超温和喷管也发散（2026-12-25）**：构造 `nozzle_gentle`（U=1、p 线性 500→0、transonic yes、slip 壁）：第 3 步 U 2.38（合理），第 10 步 p 到 [−5298, 6083]、U max 9.6，第 20 步 NaN；p 入口改 zeroGradient 仍 NaN；noSlip 壁仍 NaN。→ 与马赫数、p 入口 Dirichlet、slip 无关，触发点锁定在**喷管网格/几何（变截面、非正交）**或与 comp_duct 的其它差异（comp_duct 矩形 duct，U=1 时 30 步稳定）。下一步：同生成器造等截面网格对比，或算喷管网格非正交/斜度统计。
+
 ## 3. 命令行
 
 ```
