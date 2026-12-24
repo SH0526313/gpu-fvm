@@ -8,7 +8,7 @@ Mach number (the transonic div(phid,p) term vanishes in the incompressible limit
 
 Usage: python tools/check_transonic.py [--exe build/fvmcfd.exe]
 """
-import argparse, glob, os, re, shutil, subprocess, sys, tempfile
+import argparse, glob, math, os, re, shutil, subprocess, sys, tempfile
 
 def run(exe, case, steps, outdir):
     out = os.path.join(outdir, "res.json")
@@ -46,7 +46,26 @@ def main():
         md = max(abs(x - y) for x, y in zip(a, b))
         good = md < 0.01
         print(("PASS" if good else "FAIL"), "transonic comp_duct 30 steps: max|dp| vs non-transonic = %.4g" % md)
-        sys.exit(0 if good else 1)
+
+        # curved-wall gentle nozzle, 100 steps transonic: benchmark against OpenFOAM-12 isothermalFluid
+        # reference (same mesh/BC; OF12 step100: max|U|=23.70, p_gauge in [-42.8, 396.6])
+        ncase = os.path.join(root, "cases", "nozzle_gentle")
+        nf = run(exe, ncase, 100, os.path.join(td, "nozzle"))
+        pn = last_p(nf)
+        ufile = sorted(glob.glob(os.path.join(nf, "*", "U")))[-1]
+        su = open(ufile).read()
+        i2 = su.find("internalField"); j2 = su.find("boundaryField")
+        nums = re.findall(r"\(([-0-9.eE]+) ([-0-9.eE]+) ([-0-9.eE]+)\)", su[i2:j2])
+        um = [(float(t[0]) ** 2 + float(t[1]) ** 2) ** 0.5 for t in nums]
+        if not pn or not um:
+            print("FAIL nozzle_gentle: field read failed"); sys.exit(1)
+        finite = all(math.isfinite(x) for x in pn) and all(math.isfinite(x) for x in um)
+        pmin, pmax, umax = min(pn), max(pn), max(um)
+        goodn = finite and 20.0 < umax < 28.0 and -60.0 < pmin < -30.0 and 380.0 < pmax < 415.0
+        print(("PASS" if goodn else "FAIL"),
+              "nozzle_gentle 100 steps transonic: finite=%s max|U|=%.3f (OF12 23.70) p_gauge=[%.2f, %.2f] (OF12 [-42.8, 396.6])"
+              % (finite, umax, pmin, pmax))
+        sys.exit(0 if (good and goodn) else 1)
 
 if __name__ == "__main__":
     main()

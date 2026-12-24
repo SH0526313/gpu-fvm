@@ -336,6 +336,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **可压缩 ddtCorr 项（2026-12-25）**：OF 的 comp_ 瞬态 `phiHbyA = rhof*flux(HbyA) + rhorAUf*fvc::ddtCorr(rho,U,phi)`；我们此前 comp_ 传 `useDdtCorr=0` 完全跳过。新增 `k_phi_hbya_comp_ddtcorr`：内部面 `corr = phiOld_mass − rhof·(U_old·Sf)`、`coeff = 1−min(|corr|/|phiOld|,1)`、`term_mass = rAUeff_f·(corr/dt)·coeff`，按 `term/rhof` 加到 phiHbyA（-> 之后乘 rhof 即得质量通量修正；transonic 时同样进入 phid）。全 13 项 check PASS；check_transonic 0.000735 → 0.003188（仍 < 0.01）。喷管 gentle（含无 transonic 版）20 步仍 NaN → ddtCorr 不是根因。另核实：OF `constrainPressure` 只作用于 fixedFluxPressure 边界，我们算例的 fixedValue/zeroGradient p 不受影响 → 可排除。
 
+
+**根因找到 + OF-12 参照闭合（2026-12-25）**：OF-12 `isothermalFluid` 参照算例跑通（E:\blueCFD-Core\2024\ofuser-of12\run\of12_nozzle_gentle，同网格/BC/transonic，100 步稳定：max|U| 1.377→23.70，p_gauge∈[−42.8, 396.6]）。对照发现 fvmcfd 的 `rhoThermo` 在压力求解后不刷新 → 步首 `rhoOld←rhoThermo` 落后两级时间层（`rhoOld=ρ(p^{n−2})`），`k_ddt_rho_src` 的第一 corrector 非零（本应为 0）→ p 方程瞬态项退化成二阶差分，只有曲壁（二维 p 演化）才显。修复：outer 的 pressureCorrector 循环之后立刻 `launch_thermo_rho`+`launch_face_rho`（对齐 OF `thermo_.correctRho`）。结果：`nozzle_gentle` 100 步 finite，**max|U|=23.696（OF 23.70）**、**p_gauge [−43.62, 396.09]（OF [−42.8, 396.6]）** 逐位吻合；`check_transonic` 0.000545；新增 `cases/nozzle_gentle` + check_transonic 的喷嘴 100 步基准检查；13 项全 PASS。注：更高压比的喷管（U=50、p 50000/−20000）仍 NaN，另查。
+
 ## 3. 命令行
 
 ```

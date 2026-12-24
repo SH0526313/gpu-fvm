@@ -3264,6 +3264,14 @@ void Simulation::run()
                 const double d = std::chrono::duration<double>(Clock::now() - t0).count();
                 tPress_ += d; sPress += d;
             }
+            if (comp_ && !steady_) {
+                // OpenFOAM: thermo_.correctRho(psi*p - psip0) right after the pressure solve.
+                // Without this rhoOld lags two time levels and the explicit ddt(rho) source
+                // (k_ddt_rho_src) is nonzero on the first corrector.
+                launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas),
+                                  rhoThermo_.p, 1.0f);
+                launch_face_rho(G_, rhoThermo_.p, rhof_.p);
+            }
             if (finalOuter) {
                 const auto t0 = Clock::now();
                 turbulenceCorrect(true);

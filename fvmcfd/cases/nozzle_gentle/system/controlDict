@@ -1,0 +1,6 @@
+FoamFile
+{ version 2.0; format ascii; class dictionary; object controlDict; }
+application foamRun;
+solver isothermalFluid;
+startFrom startTime; startTime 0; stopAt endTime; endTime 0.1; deltaT 0.001;
+writeControl timeStep; writeInterval 1000;
