@@ -57,3 +57,11 @@ python tools\check_ami.py --exe build\fvmcfd.exe     # AMI 导热 + 通量守恒
 ```
 
 验证算例（repo cases）：rotcyc_conduction / rotcyc_solidbody / ami_conduction / ami_flow / bench3d_duct / bench_mesh2d 等；scratch: 变形 cavity、transonic comp_duct、nutkRough、flowRateInlet、uniformFixedValue 等。
+
+## 2026-12-25 续（第二轮目标）更新
+
+- cyclicAMI：凹多边形裁剪（ear clipping 三角化，自检 L 形 area 3→triArea 3→clipArea 2）；缺省 transformType 的旋转推断（平面法向 → 轴/θ/中心，2D 逆解）；3D bbox 剔除加 1e−12 容差；`cases/ami_rotation` + `check_ami` 检查（T=[0.186,0.471,0.7088,0.9128]）。
+- 动网格：`inverseDistance`（movingPatches + displacement table，1/d² 逆距离权重）与 `displacementLaplacian`（3 分量 Laplace 解 laplacian(1,d)=0，单元位移平均到点）两个位移型 solver，共用 `applyDeformedPoints`、`volSrc`、`k_mesh_velocity_disp`；算例 `invdist_cavity` / `dlap_cavity`，`check_deform.py` 扩到 4 项检查。
+- 诊断开关：`FVMCFD_PMAT_DEBUG`（压力矩阵校验和）、`FVMCFD_AMI_POLY_TEST`（凹多边形自检）、`FVMCFD_AMI_DEBUG` 等。
+- **transonic 未收口**：低马赫 comp_duct 30 步 transonic vs base p maxdiff 9.4e−4（PCG 版）；BiCGStab 版 `conv=1` 但 p 差 4 倍（第 1 步 0.22 vs 0.185），矩阵校验和显示两套组装低马赫一致（sum|U−L|=1.7e−5）→ 剩余疑点在线性求解路径/高马赫算例；M≈1 喷管基准尚未通过（稳态 SIMPLE 发散、网格已修、slip 壁需注意初始 U 非零）。
+- 检查：`tools/run_all_checks.py` 现含 regression(3) + check_rotcyc(2) + check_ami(3) + check_deform(4) + check_transonic(1) = 13 项，全 PASS（最近一次 run_all_checks 输出 11 项 + dlap & ami_rotation 之后共 13 项）。
