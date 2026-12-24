@@ -804,7 +804,10 @@ __global__ void k_omega_wall_cells(GpuGeom G, const int* bcTypeOmega, const floa
     omega[P] = omegaWallValue(k[P], G.wallDist[P], nu);
 }
 
-__global__ void k_nut_boundary(GpuGeom G, const int* bcTypeNut, const float* nut, const float* k, float nu, float* nutB)
+__global__ void k_nut_boundary(GpuGeom G, const int* bcTypeNut, const float* nut, const float* k, float nu,
+                               const float* Ux, const float* Uy, const float* Uz,
+                               const float* Ubx, const float* Uby, const float* Ubz,
+                               float* nutB)
 {
     const long long bf = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (bf >= G.nBFaces) return;
@@ -813,6 +816,50 @@ __global__ void k_nut_boundary(GpuGeom G, const int* bcTypeNut, const float* nut
     const int ty = bcTypeNut[bf];
     if (ty == BCN_WALL) { nutB[bf] = nutLowReWallValue(); return; }
     if (ty == BCN_NUTK) { nutB[bf] = nutkWallValueFromK(k[P], G.wallDist[P], nu); return; }
+    if (ty == BCN_NUTU) {
+        // OpenFOAM nutUWallFunction: yPlus from Re = magUp*y/nu, iterate
+        const float dUx = Ux[P] - Ubx[bf], dUy = Uy[P] - Uby[bf], dUz = Uz[P] - Ubz[bf];
+        const float magUp = sqrtf(dUx * dUx + dUy * dUy + dUz * dUz);
+        const float y = G.wallDist[P];
+        const float yPlusLam = omegaWallYPlusLam(0.41f, 9.8f);
+        const float Re = magUp * y / nu;
+        float yp = yPlusLam;
+        int iter = 0;
+        do {
+            const float last = yp;
+            if (yp > yPlusLam) yp = (0.41f * Re + yp) / (1.0f + logf(9.8f * yp));
+            else yp = sqrtf(fmaxf(Re, 0.0f));
+            if (fabsf((yp - last) / yPlusLam) <= 0.0001f) break;
+        } while (++iter < 20);
+        nutB[bf] = (yp > yPlusLam) ? fmaxf(nu * (yp * 0.41f / fmaxf(logf(9.8f * yp), 1e-20f) - 1.0f), 0.0f) : 0.0f;
+        return;
+    }
+    if (ty == BCN_SPALDING) {
+        // OpenFOAM nutUSpaldingWallFunctionFvPatchScalarField::nut()/calcUTau()
+        // magUp = |U_cell - U_wall|, magGradU = |Uw.snGrad()|, y = wallDist[P]
+        const float dUx = Ux[P] - Ubx[bf], dUy = Uy[P] - Uby[bf], dUz = Uz[P] - Ubz[bf];
+        const float magUp = sqrtf(dUx * dUx + dUy * dUy + dUz * dUz);
+        const float magGradU = magUp * G.delta[f];
+        const float y = G.wallDist[P];
+        const float kappa = 0.41f, E = 9.8f;
+        float ut = sqrtf(fmaxf((nut[P] + nu) * magGradU, 0.0f));
+        if (ut > 1e-12f) {
+            int iter = 0;
+            float err = 1e30f;
+            do {
+                const float kUu = fminf(kappa * magUp / ut, 50.0f);
+                const float fkUu = expf(kUu) - 1.0f - kUu * (1.0f + 0.5f * kUu);
+                const float f = -ut * y / nu + magUp / ut + (1.0f / E) * (fkUu - (1.0f / 6.0f) * kUu * kUu * kUu);
+                const float df = y / nu + magUp / (ut * ut) + (1.0f / E) * kUu * fkUu / ut;
+                const float utNew = ut + f / df;
+                err = fabsf((ut - utNew) / ut);
+                ut = utNew;
+            } while (ut > 1e-12f && err > 0.01f && ++iter < 10);
+            if (!(ut > 0.0f)) ut = 0.0f;
+        } else ut = 0.0f;
+        nutB[bf] = fmaxf(ut * ut / (magGradU + 1e-30f) - nu, 0.0f);
+        return;
+    }
     nutB[bf] = nut[P];
 }
 
@@ -1254,9 +1301,12 @@ void launch_omega_wall_cells(const GpuGeom& G, const int* bcTypeOmega, const flo
     k_omega_wall_cells<<<gridFor(G.nBFaces), kBlock>>>(G, bcTypeOmega, k, nu, omega);
 }
 
-void launch_nut_boundary(const GpuGeom& G, const int* bcTypeNut, const float* nut, const float* k, float nu, float* nutB)
+void launch_nut_boundary(const GpuGeom& G, const int* bcTypeNut, const float* nut, const float* k, float nu,
+                         const float* Ux, const float* Uy, const float* Uz,
+                         const float* Ubx, const float* Uby, const float* Ubz,
+                         float* nutB)
 {
-    k_nut_boundary<<<gridFor(G.nBFaces), kBlock>>>(G, bcTypeNut, nut, k, nu, nutB);
+    k_nut_boundary<<<gridFor(G.nBFaces), kBlock>>>(G, bcTypeNut, nut, k, nu, Ux, Uy, Uz, Ubx, Uby, Ubz, nutB);
 }
 
 void launch_sst_bounds(const GpuGeom& G, float* k, float* omega, float nu, float kMin)

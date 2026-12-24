@@ -48,7 +48,7 @@ build\fvmcfd.exe devices
 **residualControl（已做，2026-12-24）**：`fvSolution` 的 `SIMPLE`/`PIMPLE` 块内 `residualControl { p ...; U ...; k ...; omega ...; }`（key 支持正则，如 `(k|omega)`）。四个场都低于阈值即停；JSON 的 `meta.stopped_by_residual / stopped_at_step` 和 `series.res_p/res_U/res_k/res_omega` 记录残差时程。残差 = 该方程线性求解的 initialResidual（U 取三分量最大）。
 
 
-**壁面函数（2026-12-24 补）**：`nutkWallFunction` 已接到边界 nut 核（`BCN_NUTK`，y+ 由 cell k 算：`Cmu^0.25*y*sqrt(k)/nu`，对数层 `nut = nu*(yPlus*kappa/log(E*yPlus)-1)` 截断 ≥0）；`nutLowReWallFunction` 仍是 nut=0（`BCN_WALL`）；`nutUSpaldingWallFunction` 暂走同一条 k-based 路径（Spalding 反演待补）。omegaWallFunction（v12 默认 + blended 分支）已有。
+**壁面函数（2026-12-24 补齐）**：边界 nut 核按类型分：`BCN_WALL`=nutLowReWallFunction（nut=0）；`BCN_NUTK`=nutkWallFunction（k-based y+）；`BCN_SPALDING`=nutUSpaldingWallFunction（Newton 解 Spalding 律，`magUp=|U_cell-U_wall|`、`magGradU=magUp*delta`，与 OpenFOAM-12 同式）；`BCN_NUTU`=nutUWallFunction（Re=magUp*y/nu 的 y+ 迭代）。`omegaWallFunction`（v12 默认 + blended）已有。未做：nutkRough/nutURough（要读粗糙度参数 Ks/Cs）、nutUBlended（v12 无此类型）。
 
 ## 3. 命令行
 

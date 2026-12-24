@@ -13,7 +13,7 @@ enum BcCodeP : int { BCP_FIXED = 0, BCP_ZEROGRAD = 1, BCP_EMPTY = 2, BCP_FREESTR
 enum BcCodeS : int {
     BCS_FIXED = 0, BCS_ZEROGRAD = 1, BCS_EMPTY = 2, BCS_INLETOUTLET = 3, BCS_OMEGAWALL = 4
 };
-enum BcCodeNut : int { BCN_WALL = 0, BCN_NORMAL = 1, BCN_NUTK = 2 };
+enum BcCodeNut : int { BCN_WALL = 0, BCN_NORMAL = 1, BCN_NUTK = 2, BCN_SPALDING = 3, BCN_NUTU = 4 };
 // BCN_WALL = nutLowReWallFunction (nut=0 at wall); BCN_NORMAL = zeroGradient/pass-through;
 // BCN_NUTK = nutkWallFunction (y+ from cell k; nutUSpalding currently uses the same k-based path)
 
@@ -178,7 +178,10 @@ void launch_sst_sources(const GpuGeom& G, const float* k, const float* omega,
                         float* srcK, float* sinkK, float* srcOmega, float* sinkOmega);
 void launch_omega_wall_cells(const GpuGeom& G, const int* bcTypeOmega, const float* k,
                              float nu, float* omega);
-void launch_nut_boundary(const GpuGeom& G, const int* bcTypeNut, const float* nut, const float* k, float nu, float* nutB);
+void launch_nut_boundary(const GpuGeom& G, const int* bcTypeNut, const float* nut, const float* k, float nu,
+                         const float* Ux, const float* Uy, const float* Uz,
+                         const float* Ubx, const float* Uby, const float* Ubz,
+                         float* nutB);
 void launch_sst_bounds(const GpuGeom& G, float* k, float* omega, float nu, float kMin);
 void launch_k_sources(const GpuGeom& G, const float* k, const float* omega, const float* gbyNu,
                       const float* nutOld, const float* divU, float* srcK, float* sinkK);
