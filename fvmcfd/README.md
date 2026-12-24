@@ -144,6 +144,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **rho 松弛（2026-12-24）**：fvSolution `relaxationFactors` 的 `rho <a>` 生效（默认 1）：EOS 更新 `rho = rho + a*(rhoNew − rho)`（`k_thermo_rho` 加 `relax` 参数）。测：comp_test 设 `rho 0.5` → 20k 步收敛到与 rho=1 相同的 Poiseuille [0.0625,0.1563,0.2188,0.2501] ✓。回归 3 例 PASS diff 0。
 
+
+**residualControl 支持 T（2026-12-24）**：fvSolution `residualControl` 的 `T <tol>` 现也参与判停（`lastTResid_` 取 T 求解初残差；case 无 T 场时该条件自动通过）。测：cyc_T0 加 `residualControl { p 1e-12; U 1e-12; T 0.5; }` → step 1 停（打印 `T=1.265e-06`）；`T 1e-12` → 20 步不提前停 ✓。回归 3 例 PASS diff 0。
+
 ## 3. 命令行
 
 ```

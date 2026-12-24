@@ -1683,6 +1683,7 @@ void read_solution_settings(FoamCase& c, const std::string& system_dir)
             else if (regex_key_match(e.key, "U")) { p.hasResidualControl = true; p.residU = v; }
             else if (regex_key_match(e.key, "k")) { p.hasResidualControl = true; p.residK = v; }
             else if (regex_key_match(e.key, "omega")) { p.hasResidualControl = true; p.residOmega = v; }
+            else if (regex_key_match(e.key, "T")) { p.hasResidualControl = true; p.residT = v; }
         }
     }
 }

@@ -523,10 +523,10 @@ private:
     } series_;
     bool isArtifactSample(double t, double cl, double cd, double cm) const;
     double lastPRelResid_ = 0.0;
-    double lastPInitResid_ = 0.0, lastUResid_ = 0.0, lastKResid_ = 0.0, lastOmResid_ = 0.0;
+    double lastPInitResid_ = 0.0, lastUResid_ = 0.0, lastKResid_ = 0.0, lastOmResid_ = 0.0, lastTResid_ = 0.0;
     bool residualControlOn_ = false, stoppedByResidual_ = false;
     long long stoppedStep_ = 0;
-    double rcP_ = -1.0, rcU_ = -1.0, rcK_ = -1.0, rcOmega_ = -1.0;
+    double rcP_ = -1.0, rcU_ = -1.0, rcK_ = -1.0, rcOmega_ = -1.0, rcT_ = -1.0;
     int lastPIters_ = 0;
     double totalWall_ = 0.0;
     long long curStep_ = 0;
@@ -703,6 +703,7 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
     relaxRho_ = fc.pimple.relaxRho > 0.0 ? fc.pimple.relaxRho : 1.0;
     residualControlOn_ = fc.pimple.hasResidualControl;
     rcP_ = fc.pimple.residP; rcU_ = fc.pimple.residU; rcK_ = fc.pimple.residK; rcOmega_ = fc.pimple.residOmega;
+    rcT_ = fc.pimple.residT;
     pRefCell_ = fc.pimple.pRefCell >= 0 && fc.pimple.pRefCell < nCells_ ? fc.pimple.pRefCell : 0;
     pRefValue_ = static_cast<float>(fc.pimple.pRefValue);
 
@@ -2457,7 +2458,7 @@ void Simulation::run()
             launch_scalar_assemble(G_, sT, phi_.p, gT_.p, alphaCell_.p, alphaB_.p, srcT_.p, sinkT_.p,
                                    static_cast<float>(dt_), backward_, steady_ ? relaxUe_ : 1.0f, steady_ ? 1 : 0,
                                    scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
-            ldu_->bicgstab(scView_, T_.p, scRhs_.p, prmT);
+            { LduSolveResult rT = ldu_->bicgstab(scView_, T_.p, scRhs_.p, prmT); lastTResid_ = rT.initialResidual; }
             launch_bc_scalar(G_, bcT_.p, inT_.p, T_.p, Tb_.p, vfT_.p, refT_.p, phi_.p);
             launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
         }
@@ -2574,11 +2575,12 @@ void Simulation::run()
             const bool okU = rcU_ <= 0.0 || lastUResid_ < rcU_;
             const bool okK = rcK_ <= 0.0 || lastKResid_ < rcK_;
             const bool okO = rcOmega_ <= 0.0 || lastOmResid_ < rcOmega_;
-            if (okP && okU && okK && okO) {
+            const bool okT = !haveT_ || rcT_ <= 0.0 || lastTResid_ < rcT_;
+            if (okP && okU && okK && okO && okT) {
                 stoppedByResidual_ = true; stoppedStep_ = step;
                 if (!opt_.quiet)
-                    std::printf("fvmcfd: residualControl reached at step %lld (p=%.3e U=%.3e k=%.3e omega=%.3e)\n",
-                                step, lastPInitResid_, lastUResid_, lastKResid_, lastOmResid_);
+                    std::printf("fvmcfd: residualControl reached at step %lld (p=%.3e U=%.3e k=%.3e omega=%.3e T=%.3e)\n",
+                                step, lastPInitResid_, lastUResid_, lastKResid_, lastOmResid_, lastTResid_);
                 break;
             }
         }
