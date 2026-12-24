@@ -122,7 +122,7 @@ __global__ void k_bc_u(GpuGeom G, const int* bcType,
 __global__ void k_bc_p(GpuGeom G, const int* bcType, const float* inRef,
                        const float* p, float* pb, float* vfP, float* refP,
                        const float* Ux, const float* Uy, const float* Uz,
-                       const float* Ubx, const float* Uby, const float* Ubz)
+                       const float* Ubx, const float* Uby, const float* Ubz, float rho)
 {
     const long long bf = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (bf >= G.nBFaces) return;
@@ -147,9 +147,14 @@ __global__ void k_bc_p(GpuGeom G, const int* bcType, const float* inRef,
         // where the flow enters (U_f . n < 0), zero-gradient where it leaves.
         const float un = Ubx[bf] * nx + Uby[bf] * ny + Ubz[bf] * nz;
         vf = (un < 0.0f) ? 1.0f : 0.0f;
+    } else if (ty == BCP_TOTALPRESSURE) {
+        // OpenFOAM totalPressure: p = p0 - 0.5*rho*|U|^2 (incompressible form)
+        vf = 1.0f;
+        const float u2 = Ubx[bf] * Ubx[bf] + Uby[bf] * Uby[bf] + Ubz[bf] * Ubz[bf];
+        ref = inRef[bf] - 0.5f * rho * u2;
     }
     (void)Ux; (void)Uy; (void)Uz;
-    if (ty != BCP_FIXED && ty != BCP_FREESTREAM && ty != BCP_INLETOUTLET) ref = 0.0f;
+    if (ty != BCP_FIXED && ty != BCP_FREESTREAM && ty != BCP_INLETOUTLET && ty != BCP_TOTALPRESSURE) ref = 0.0f;
     vfP[bf] = vf;
     refP[bf] = ref;
     pb[bf] = vf * ref + (1.0f - vf) * p[P];
@@ -1130,10 +1135,10 @@ void launch_bc_u(const GpuGeom& G, const int* bcType,
 void launch_bc_p(const GpuGeom& G, const int* bcType, const float* inRef,
                  const float* p, float* pb, float* vfP, float* refP,
                  const float* Ux, const float* Uy, const float* Uz,
-                 const float* Ubx, const float* Uby, const float* Ubz)
+                 const float* Ubx, const float* Uby, const float* Ubz, float rho)
 {
     k_bc_p<<<gridFor(G.nBFaces), kBlock>>>(G, bcType, inRef, p, pb, vfP, refP,
-                                           Ux, Uy, Uz, Ubx, Uby, Ubz);
+                                           Ux, Uy, Uz, Ubx, Uby, Ubz, rho);
 }
 
 void launch_bc_scalar(const GpuGeom& G, const int* bcType, const float* inRef,

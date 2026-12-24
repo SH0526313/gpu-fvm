@@ -134,6 +134,7 @@ int mapPbc(const std::string& raw)
     if (t == "fixedvalue") return BCP_FIXED;
     if (t == "freestreampressure") return BCP_FREESTREAM;
     if (t == "inletoutlet") return BCP_INLETOUTLET;
+    if (t == "totalpressure") return BCP_TOTALPRESSURE;
     if (t == "zerogradient" || t == "fixedfluxpressure" || t == "symmetry" || t == "symmetryplane"
         || t == "calculated" || t == "slip") return BCP_ZEROGRAD;
     if (t == "empty") return BCP_EMPTY;
@@ -190,6 +191,7 @@ void readVecSource(const PatchFieldData& d, int srcKind, int off, int nF,
     const std::vector<double>* src = &d.value;
     if (srcKind == 1) src = &d.freestreamValue;
     else if (srcKind == 2) src = &d.inletValue;
+    else if (srcKind == 3) src = &d.refValue;
     if (src->size() != static_cast<size_t>(3 * nF) && srcKind != 0) src = &d.value;
     if (src->size() == static_cast<size_t>(3 * nF)) {
         for (int i = 0; i < nF; ++i) {
@@ -278,7 +280,7 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
             readVecSource(ud, tu == BCU_FIXED ? 0 : (tu == BCU_FREESTREAM ? 1 : (tu == BCU_INLETOUTLET ? 2 : -1)),
                           off, nF, b.inUx, b.inUy, b.inUz);
             readVecSource(ud, 0, off, nF, b.ubx, b.uby, b.ubz);
-            readScalarSource(pd, tp == BCP_FIXED ? 0 : (tp == BCP_FREESTREAM ? 1 : (tp == BCP_INLETOUTLET ? 2 : -1)), off, nF, b.inP);
+            readScalarSource(pd, tp == BCP_FIXED ? 0 : (tp == BCP_FREESTREAM ? 1 : (tp == BCP_INLETOUTLET ? 2 : (tp == BCP_TOTALPRESSURE ? 3 : -1))), off, nF, b.inP);
             readScalarSource(pd, 0, off, nF, b.pb);
             if (fc.T.present && fc.T.bc.size() > pi) {
                 const PatchFieldData& td = fc.T.bc[pi];
@@ -1279,7 +1281,7 @@ void Simulation::refreshBcs(double)
     launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
                 Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
                 phi_.p, ugx_.p, ugy_.p, ugz_.p);
-    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p);
+    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_));
     if (model_ == 1) {
         launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
         launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
@@ -1363,7 +1365,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
                 Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
                 phi_.p, ugx_.p, ugy_.p, ugz_.p);
-    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p);
+    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_));
     launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
 
     // HbyA from current U and the momentum matrix
@@ -1422,7 +1424,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
         }
     }
     if (no < nNonOrthe_) {
-        launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p);
+        launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_));
         launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
     }
     }
@@ -1437,7 +1439,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     // SIMPLE: explicit pressure field relaxation before the velocity corrector
     // (OpenFOAM p.relax(); the flux above uses the unrelaxed solved p).
     if (steadyPRelax) launch_p_relax(G_, p_.p, pOldRelax_.p, relaxPe_);
-    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p);
+    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_));
     launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
     launch_update_u(G_, Hx_.p, Hy_.p, Hz_.p, rAU_.p, gP_.p, Ux_.p, Uy_.p, Uz_.p);
     if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
@@ -2240,7 +2242,7 @@ void Simulation::run()
                     phi_.p, ugx_.p, ugy_.p, ugz_.p);
         launch_phi_from_u(G_, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, phi_.p);
     }
-    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p);
+    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_));
     if (model_ == 1) {
         launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
         launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);

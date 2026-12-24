@@ -114,6 +114,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **理想气体 thermo 雏形（2026-12-24）**：读 `constant/thermophysicalProperties`（`R` / `molWeight`（R=8314.462618/molWeight）/ `Cp` / `pAbs`，支持嵌套字典任意层）。每步在 T 求解后算 `rho = (p + pAbs)/(R·T)` 存 `rhoThermo_`，`--fields-dir` 写 `rho`（`[1 -3 0 0 0 0 0]`）。测试：频道 case T 壁 290/310、R 287.05、pAbs 1e5 → rho ≈ 1.1905（=1e5/(287.05·292.57)）✓。注：rho 目前是诊断量（未进入动量/压力方程），可压耦合（变 ρ 压力方程、压力功、状态方程比例）待做。
 
+
+**totalPressure 边界（2026-12-24）**：p 的 `totalPressure` BC：`p = p0 - 0.5*rho*|U|^2`（incompressible form，`p0` 从 boundaryField 的 `p0` 读入 refValue；U 用面值）。kernel `k_bc_p` 多了 rho 参数、`BCP_TOTALPRESSURE`。测试：bench3d_duct 的 outlet 从 fixedValue 0 换成 totalPressure p0 0 → 跑通（CD 0.0922、Cm 0.0215 与 fixedValue 版 0.0918/0.023 相近），p 矩阵变为奇异（pRef 撑住，pSingular=1）。回归 3 例仍 PASS diff 0。
+
 ## 3. 命令行
 
 ```

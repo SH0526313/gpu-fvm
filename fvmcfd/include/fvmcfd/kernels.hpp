@@ -9,7 +9,7 @@ enum BcCodeU : int {
     BCU_FIXED = 0, BCU_ZEROGRAD = 1, BCU_SLIP = 2, BCU_EMPTY = 3,
     BCU_FREESTREAM = 4, BCU_INLETOUTLET = 5, BCU_MOVINGWALL = 6
 };
-enum BcCodeP : int { BCP_FIXED = 0, BCP_ZEROGRAD = 1, BCP_EMPTY = 2, BCP_FREESTREAM = 3, BCP_INLETOUTLET = 4 };
+enum BcCodeP : int { BCP_FIXED = 0, BCP_ZEROGRAD = 1, BCP_EMPTY = 2, BCP_FREESTREAM = 3, BCP_INLETOUTLET = 4, BCP_TOTALPRESSURE = 5 };
 enum BcCodeS : int {
     BCS_FIXED = 0, BCS_ZEROGRAD = 1, BCS_EMPTY = 2, BCS_INLETOUTLET = 3, BCS_OMEGAWALL = 4
 };
@@ -105,7 +105,7 @@ void launch_bc_u(const GpuGeom& G, const int* bcType,
 void launch_bc_p(const GpuGeom& G, const int* bcType, const float* inRef,
                  const float* p, float* pb, float* vfP, float* refP,
                  const float* Ux, const float* Uy, const float* Uz,
-                 const float* Ubx, const float* Uby, const float* Ubz);
+                 const float* Ubx, const float* Uby, const float* Ubz, float rho);
 
 void launch_bc_scalar(const GpuGeom& G, const int* bcType, const float* inRef,
                       const float* f, float* fb, float* vf, float* ref,
