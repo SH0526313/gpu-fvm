@@ -545,6 +545,7 @@ private:
     PolyMesh deformMesh_;
     std::vector<Vec3> deformBasePoints_;
     DBuf<float> cfPreX_, cfPreY_, cfPreZ_;
+    DBuf<float> volSrc_;   // ALE volume-change source: (Vold - Vnew)/dt for the pressure RHS
     DBuf<float> inP_, inK_, inOm_;
     DBuf<float> p_, pb_, vfP_, refP_;
     DBuf<float> k_, ko_, ko2_, kb_, vfK_, refK_;
@@ -1457,6 +1458,13 @@ void Simulation::deformTo(double t)
     cx_.up(d3(g.cellCentre, 0)); cy_.up(d3(g.cellCentre, 1)); cz_.up(d3(g.cellCentre, 2));
     upD2(magSf_, g.magSf); upD2(delta_, g.delta); upD2(w_, g.weight); upD2(V_, g.cellVolume);
     upD2(wallDist_, g.wallDistance);
+    {
+        std::vector<float> src(static_cast<size_t>(nCells_), 0.0f);
+        const double inv = 1.0 / std::max(dt_, 1e-30);
+        for (int c = 0; c < nCells_; ++c)
+            src[static_cast<size_t>(c)] = static_cast<float>((mg_.cellVolume[static_cast<size_t>(c)] - g.cellVolume[static_cast<size_t>(c)]) * inv);
+        volSrc_.up(src);
+    }
     mg_ = g;
 }
 
@@ -1932,7 +1940,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     for (int no = 0; no <= nNonOrthe_; ++no) {
     launch_pressure_assemble(G_, comp_ ? rAUeff_.p : rAU_.p, phiHbyA_.p, vfP_.p, refP_.p, gP_.p,
                              pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p,
-                             (comp_ && !steady_) ? pSrc_.p : nullptr,
+                             (comp_ && !steady_) ? pSrc_.p : (deformMotion_ ? volSrc_.p : nullptr),
                              (comp_ && !steady_) ? T_.p : nullptr, static_cast<float>(fc_.Rgas), pOld_.p,
                              static_cast<float>(dt_), transonic_ ? phid_.p : nullptr,
                              transonic_ ? static_cast<float>(fc_.pAbs) : 0.0f);

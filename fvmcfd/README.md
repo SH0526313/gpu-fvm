@@ -239,6 +239,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **flowRateInletVelocity BC（2026-12-25）**：按 OF-12 源码简化（无 profile/alpha）：读 `volumetricFlowRate`/`massFlowRate`（常数）或 `meanVelocity`，buildBcHost 用 mesh 点算各面面积矢量后写 `U = −(Q/A)·n̂`（质量流量用 `fc.transport.rho` 除 A）；mapUbc 加 `flowrateinletvelocity`。验：k_inlet_test 通道（inlet 36 面，Q=0.001，A=0.25）→ 20 步后 inlet U=(0.004 0 0) 每面一致（= Q/A）；全套 check PASS。
 
+
+**变形网格 ALE 体积源（2026-12-25）**：`deformTo` 里算 `volSrc = (V_old − V_new)/dt` 作压力方程 RHS 源（不可压 ALE 的 `div(phi_rel) = −dV/dt`），pressure assemble 的 `srcCell` 在变形时传它（comp 瞬态仍用 pSrc）。验：`cavity_deform` 20 步 amp 0.02：p [−0.8276,1.112] 与 amp0 [−0.8308,1.115] 基本一致（改前 amp0.02 是 p [0.005,2.37]）；amp0.02/amp0.002 对 amp0 maxdiff 0.0039/0.0093；全套 check PASS。
+
 ## 3. 命令行
 
 ```
