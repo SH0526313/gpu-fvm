@@ -282,6 +282,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **喷管调试续（2026-12-25）**：①找到并修了网格生成的 bug——早先的 nozzle 网格 260 个 cell 体积为负（面定向用错 cell 质心 y=0），重算真实 8 顶点质心后体积全正（[1.41e−5, 2.81e−5]）。②修完网格后：`nozzle_sub`（U 入口 10、p 出口 0、slip 壁、steady SIMPLE、relax p 0.3/U 0.7）仍在第 1 步就炸：momentum 解出 U max 939（RHS 0.075 / diag 1e−4），随后 NaN；把壁面改 `noSlip` 后同一算例 100 步收敛（p∈[−169.3, 22.19], pIt=16）→ **slip 壁（BCU_SLIP, vf=0）在稳态可压缩 SIMPLE 里是触发点**，待查 moment 边界/non-orth 处理。③ `nozzle_trans`（总压入口 + pressureInletVelocity）pIt=0（p 解不动）仍未解决。
 
+
+**transonic 求解器实验（2026-12-25）**：把 transonic 压力矩阵（含上风对流 → 非对称）从 PCG 换成 BiCGStab：`comp_duct` 30 步 transonic vs base p maxdiff 从 9.4e−4 变成 0.673（p max 0.73 vs 0.056；bicg 24–32 次、resid ~1e−3）；喷管两例 pIt 恢复成 8 但解缓慢发散（p 过冲 1.7e5）。已**暂时回退**到 PCG（check_transonic 重新 PASS 9.4e−4）。结论：transonic 公式本身待重新核对（p_abs 替换 / 边界 / 上风项），不是单纯线性求解器问题。
+
 ## 3. 命令行
 
 ```
