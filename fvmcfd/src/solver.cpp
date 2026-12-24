@@ -167,8 +167,8 @@ int mapObc(const std::string& raw)
 int mapNutBc(const std::string& raw)
 {
     const std::string t = lowerStr(raw);
-    if (t == "nutlowrewallfunction" || t == "nutkwallfunction" || t == "nutuspaldingwallfunction")
-        return BCN_WALL;
+    if (t == "nutlowrewallfunction") return BCN_WALL;
+    if (t == "nutkwallfunction" || t == "nutuspaldingwallfunction") return BCN_NUTK;
     if (t == "empty" || t == "calculated" || t == "zerogradient" || t == "fixedvalue") return BCN_NORMAL;
     throw std::runtime_error("unsupported nut boundary condition type: '" + raw + "'");
 }
@@ -1115,7 +1115,7 @@ void Simulation::updateNu()
 {
     G_ = buildGeomView();
     launch_add_const(nut_.p, static_cast<float>(nu_), nuEff_.p, nCells_);
-    launch_nut_boundary(G_, bcNut_.p, nut_.p, nutB_.p);
+    launch_nut_boundary(G_, bcNut_.p, nut_.p, k_.p, static_cast<float>(nu_), nutB_.p);
 }
 
 void Simulation::lesUpdate()
@@ -1123,7 +1123,7 @@ void Simulation::lesUpdate()
     G_ = buildGeomView();
     if (model_ == 2) launch_les_smagorinsky(G_, gU_.p, lesDelta_.p, cs_, nut_.p);
     else if (model_ == 3) launch_les_wale(G_, gU_.p, lesDelta_.p, cw_, nut_.p);
-    launch_nut_boundary(G_, bcNut_.p, nut_.p, nutB_.p);
+    launch_nut_boundary(G_, bcNut_.p, nut_.p, k_.p, static_cast<float>(nu_), nutB_.p);
 }
 
 void Simulation::momentumSolve(bool finalOuter)
@@ -1306,7 +1306,7 @@ void Simulation::turbulenceCorrect(bool finalOuter)
         // 5. OpenFOAM correctNut(S2, F23) after both solves, with F23/S2 from BEFORE the solves
         launch_nut_final(G_, k_.p, om_.p, f23_.p, sqrtS2_.p, 0.31f, 1.0f, nut2_.p);
         std::swap(nut_, nut2_);
-        launch_nut_boundary(G_, bcNut_.p, nut_.p, nutB_.p);
+        launch_nut_boundary(G_, bcNut_.p, nut_.p, k_.p, static_cast<float>(nu_), nutB_.p);
     } else if (model_ == 2 || model_ == 3) {
         lesUpdate();
     }

@@ -804,13 +804,16 @@ __global__ void k_omega_wall_cells(GpuGeom G, const int* bcTypeOmega, const floa
     omega[P] = omegaWallValue(k[P], G.wallDist[P], nu);
 }
 
-__global__ void k_nut_boundary(GpuGeom G, const int* bcTypeNut, const float* nut, float* nutB)
+__global__ void k_nut_boundary(GpuGeom G, const int* bcTypeNut, const float* nut, const float* k, float nu, float* nutB)
 {
     const long long bf = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (bf >= G.nBFaces) return;
     const int f = G.nIntFaces + (int)bf;
     const int P = G.owner[f];
-    nutB[bf] = (bcTypeNut[bf] == BCN_WALL) ? 0.0f : nut[P];
+    const int ty = bcTypeNut[bf];
+    if (ty == BCN_WALL) { nutB[bf] = nutLowReWallValue(); return; }
+    if (ty == BCN_NUTK) { nutB[bf] = nutkWallValueFromK(k[P], G.wallDist[P], nu); return; }
+    nutB[bf] = nut[P];
 }
 
 __global__ void k_sst_bounds(GpuGeom G, float* k, float* omega, float nu, float kMin)
@@ -1251,9 +1254,9 @@ void launch_omega_wall_cells(const GpuGeom& G, const int* bcTypeOmega, const flo
     k_omega_wall_cells<<<gridFor(G.nBFaces), kBlock>>>(G, bcTypeOmega, k, nu, omega);
 }
 
-void launch_nut_boundary(const GpuGeom& G, const int* bcTypeNut, const float* nut, float* nutB)
+void launch_nut_boundary(const GpuGeom& G, const int* bcTypeNut, const float* nut, const float* k, float nu, float* nutB)
 {
-    k_nut_boundary<<<gridFor(G.nBFaces), kBlock>>>(G, bcTypeNut, nut, nutB);
+    k_nut_boundary<<<gridFor(G.nBFaces), kBlock>>>(G, bcTypeNut, nut, k, nu, nutB);
 }
 
 void launch_sst_bounds(const GpuGeom& G, float* k, float* omega, float nu, float kMin)
