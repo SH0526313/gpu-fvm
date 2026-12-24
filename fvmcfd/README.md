@@ -251,6 +251,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **recent-review 修复（2026-12-25）**：P0：transonic 禁用 AGMG（其算子 diag/aface 对称，不能表达非对称上风对流）→ 走 ldu PCG；重测 comp_duct 30 步 p base[−0.01532,0.05573] vs trans[−0.01606,0.05487]，maxdiff 9.4e−4（此前 2.5e−2）。P1：comp_ 瞬态 + 变形 → setup 抛错；uniformFixedValue 支持 `constant`/裸值、`value` 里的 table 也走 Function1 解析、表格解析加 try/catch 与时间递增校验。P2：deform + 平移 cyclic（faceShift）拒绝；|amplitude|<0.95 与 direction 非零校验。全套 check PASS。
 
+
+**剩余 P2 收尾（2026-12-25）**：`flowRateInletVelocity` + 变形 → setup 抛错（patch 面积静态）；`meta.patch_flux_note` 注明通量单位/相对通量语义；transonic 边界 psi **保持 owner-cell T**（与 `k_face_rho` 的边界处理一致；试过混合 T BC 反而把 comp_duct 30 步 p maxdiff 从 9.4e−4 变差到 6.9e−3，已回退）。全套 check PASS。
+
 ## 3. 命令行
 
 ```

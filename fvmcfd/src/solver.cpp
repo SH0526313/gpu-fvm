@@ -1017,6 +1017,12 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
         if (deformMotion_ && !fc.mesh.faceShift.empty())
             throw std::runtime_error("deformation motion is not supported together with translational cyclic (faceShift)");
         if (deformMotion_) {
+            for (const auto& pd2 : fc.mesh.patches) { (void)pd2; }
+            for (size_t pi2 = 0; pi2 < fc_.U.bc.size(); ++pi2)
+                if (lowerStr(fc_.U.bc[pi2].type) == "flowrateinletvelocity")
+                    throw std::runtime_error("flowRateInletVelocity together with mesh deformation is not supported (static patch area)");
+        }
+        if (deformMotion_) {
             if (!(std::fabs(fc.motion.deformAmp) < 0.95))
                 throw std::runtime_error("deformation amplitude too large: |amplitude| must be < 0.95");
             const Vec3 dd = fc.motion.deformDir;
@@ -2679,6 +2685,7 @@ void Simulation::writeJson()
             pf[P.name] = sm;
         }
         meta["patch_flux"] = pf;
+        meta["patch_flux_note"] = "volume flux; mass flux for compressible; relative flux on moving mesh";
     }
     meta["residual_control"] = residualControlOn_;
     meta["stopped_by_residual"] = stoppedByResidual_;
