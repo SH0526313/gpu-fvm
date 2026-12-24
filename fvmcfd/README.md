@@ -236,6 +236,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **uniformFixedValue 时间表 BC（2026-12-24）**：解析 field dict 的 `uniformFixedValue` + `uniformValue table ((t v) ...)`（`value` 常量回落照旧）；`PatchFieldData.hasTimeTable/timeTableComp/timeTableTimes/timeTableValues`；`BcHost.timeBcs`（field 0=U 1=p 2=k 3=omega 4=T，off/nF/nComp）；`Simulation::updateTimeBcs(t)` 每步线性插值（两端 clamp）写入 inUx/inP/inK/inOm/inT 并上传；map* 认 `uniformfixedvalue`。验：cavity movingWall `uniformValue table ((0 (0 0 0)) (0.05 (1 0 0)) (0.1 (0 0 0)))`，15 步 t=0.075 → 壁面 U=(0.5 0 0) ✓；regression+check_rotcyc+check_ami 全 PASS。
 
+
+**flowRateInletVelocity BC（2026-12-25）**：按 OF-12 源码简化（无 profile/alpha）：读 `volumetricFlowRate`/`massFlowRate`（常数）或 `meanVelocity`，buildBcHost 用 mesh 点算各面面积矢量后写 `U = −(Q/A)·n̂`（质量流量用 `fc.transport.rho` 除 A）；mapUbc 加 `flowrateinletvelocity`。验：k_inlet_test 通道（inlet 36 面，Q=0.001，A=0.25）→ 20 步后 inlet U=(0.004 0 0) 每面一致（= Q/A）；全套 check PASS。
+
 ## 3. 命令行
 
 ```

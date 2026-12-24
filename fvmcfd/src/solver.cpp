@@ -117,6 +117,7 @@ int mapUbc(const std::string& raw)
     const std::string t = lowerStr(raw);
     if (t == "fixedvalue") return BCU_FIXED;
     if (t == "uniformfixedvalue") return BCU_FIXED;
+    if (t == "flowrateinletvelocity") return BCU_FIXED;
     if (t == "noslip") return BCU_FIXED;
     if (t == "movingwallvelocity") return BCU_MOVINGWALL;
     if (t == "freestreamvelocity") return BCU_FREESTREAM;
@@ -317,6 +318,36 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
             readVecSource(ud, tu == BCU_FIXED ? 0 : (tu == BCU_FREESTREAM ? 1 : (tu == BCU_INLETOUTLET ? 2 : -1)),
                           off, nF, b.inUx, b.inUy, b.inUz);
             readVecSource(ud, 0, off, nF, b.ubx, b.uby, b.ubz);
+            if (lowerStr(ud.type) == "flowrateinletvelocity") {
+                // OpenFOAM flowRateInletVelocity (no profile): U = -(Q/A) * n  (n = patch outward normal)
+                const PolyMesh& mm = fc.mesh;
+                double Atot = 0.0;
+                std::vector<double> fx(nF, 0.0), fy(nF, 0.0), fz(nF, 0.0), fm(nF, 0.0);
+                for (int i = 0; i < nF; ++i) {
+                    const int face = P.startFace + i;
+                    const int s0 = mm.faceStart[face], e0 = mm.faceStart[face + 1];
+                    Vec3 c{0, 0, 0};
+                    for (int j = s0; j < e0; ++j) c = c + mm.points[mm.faceVerts[j]];
+                    c = c * (1.0 / (e0 - s0));
+                    Vec3 sf{0, 0, 0};
+                    for (int j = s0; j < e0; ++j) {
+                        const Vec3& a0 = mm.points[mm.faceVerts[j]];
+                        const Vec3& a1 = mm.points[mm.faceVerts[(j + 1 == e0) ? s0 : j + 1]];
+                        sf = sf + cross(a0 - c, a1 - c) * 0.5;
+                    }
+                    double mg = std::sqrt(sf.x * sf.x + sf.y * sf.y + sf.z * sf.z);
+                    fx[i] = sf.x; fy[i] = sf.y; fz[i] = sf.z; fm[i] = mg; Atot += mg;
+                }
+                double avgU = 0.0;
+                if (ud.hasMeanVelocity) avgU = ud.meanVelocity;
+                else if (ud.hasFlowRate) avgU = ud.flowRate / std::max(ud.flowRateMass ? (fc.transport.rho * Atot) : Atot, 1e-30);
+                for (int i = 0; i < nF; ++i) {
+                    const double mg = fm[i] > 0.0 ? fm[i] : 1.0;
+                    b.inUx[off + i] = static_cast<float>(-avgU * fx[i] / mg);
+                    b.inUy[off + i] = static_cast<float>(-avgU * fy[i] / mg);
+                    b.inUz[off + i] = static_cast<float>(-avgU * fz[i] / mg);
+                }
+            }
             readScalarSource(pd, tp == BCP_FIXED ? 0 : (tp == BCP_FREESTREAM ? 1 : (tp == BCP_INLETOUTLET ? 2 : (tp == BCP_TOTALPRESSURE ? 3 : -1))), off, nF, b.inP);
             readScalarSource(pd, 0, off, nF, b.pb);
             if (ud.hasTimeTable) b.timeBcs.push_back({0, off, nF, 3, ud.timeTableTimes, ud.timeTableValues});

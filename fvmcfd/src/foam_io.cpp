@@ -1744,6 +1744,14 @@ FieldData read_field_file(const std::string& path, const std::string& name, int 
                 if (!c.toks.empty() && to_double(c.toks[0], iv)) { out.intensity.assign(1, iv); continue; }
                 target = &out.intensity; comp = 1;
             }
+            else if (c.key == "volumetricFlowRate" || c.key == "massFlowRate" || c.key == "meanVelocity") {
+                double v0 = 0.0;
+                if (!c.toks.empty() && to_double(c.toks[0], v0)) {
+                    if (c.key == "meanVelocity") { out.hasMeanVelocity = true; out.meanVelocity = v0; }
+                    else { out.hasFlowRate = true; out.flowRate = v0; out.flowRateMass = (c.key == "massFlowRate"); }
+                    continue;
+                }
+            }
             else if (c.key == "valueFraction") { target = &out.valueFraction; comp = 1; }
             else if (c.key == "theta") target = &out.theta;
             else continue;
