@@ -309,6 +309,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **喷管非定常 transonic（2026-12-25）**：把 `nozzle_trans_fixp`（入口 p=5e4/U=50、出口 p=−2e4、slip 壁）改成瞬态（Euler ddt, dt=0.001）跑：300 步内 20 步就 NaN（verbose 第 1 步：momentum 从 U=50 解到 623，压力投影后 288，p 6.5e4）。→ 不只是稳态 SIMPLE 的问题，这个高压比喷管在瞬态 transonic 下也不稳（初始 U=50 与 p 场不匹配，加速量级 ~数百 m/s）。M≈1 基准仍没着落。
 
+
+**OF12 参照可行性勘察（2026-12-25）**：找 blueCFD 的 OF-12 可执行与算例格式：`E:\blueCFD-Core\2024\OpenFOAM-12\platforms\...\bin\foamRun.exe` 存在，`E:\blueCFD-Core\2024\run_case_ascii.bat` 负责 `ofuser-of12\run\<case>` 跑 `foamRun`（`setvars_OF12.bat` 设环境）。但 OF-12 的 `isothermalFluid` 教程（potentialFreeSurfaceOscillatingBox 等）用的是 `p_rgh` + `thermoType{ heRhoThermo; ... }` 的 physicalProperties 与 GAMG fvSolution，和我们 comp_duct 的 constant/{thermophysicalProperties: R,Cp,pAbs} 格式差异很大，要跑 OF 参照得先手工搭一套 OF-12 字典（未做，耗时试探）。
+
 ## 3. 命令行
 
 ```
