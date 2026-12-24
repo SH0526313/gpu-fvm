@@ -460,9 +460,14 @@ private:
         std::vector<double> t, alpha, CL, CD, Cm, ms, Co;
         std::vector<int> pIters;
         std::vector<double> pResid;
+        std::vector<double> resP, resU, resK, resOm;
     } series_;
     bool isArtifactSample(double t, double cl, double cd, double cm) const;
     double lastPRelResid_ = 0.0;
+    double lastPInitResid_ = 0.0, lastUResid_ = 0.0, lastKResid_ = 0.0, lastOmResid_ = 0.0;
+    bool residualControlOn_ = false, stoppedByResidual_ = false;
+    long long stoppedStep_ = 0;
+    double rcP_ = -1.0, rcU_ = -1.0, rcK_ = -1.0, rcOmega_ = -1.0;
     int lastPIters_ = 0;
     double totalWall_ = 0.0;
     long long curStep_ = 0;
@@ -629,6 +634,8 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
                                     kkf.tolerance, turbRelTol_, turbFinalRelTol_);
     }
     relaxU_ = static_cast<float>(fc.pimple.relaxU > 0.0 ? fc.pimple.relaxU : 1.0);
+    residualControlOn_ = fc.pimple.hasResidualControl;
+    rcP_ = fc.pimple.residP; rcU_ = fc.pimple.residU; rcK_ = fc.pimple.residK; rcOmega_ = fc.pimple.residOmega;
     pRefCell_ = fc.pimple.pRefCell >= 0 && fc.pimple.pRefCell < nCells_ ? fc.pimple.pRefCell : 0;
     pRefValue_ = static_cast<float>(fc.pimple.pRefValue);
 
@@ -1136,6 +1143,7 @@ void Simulation::momentumSolve(bool finalOuter)
     LduSolveResult rx = ldu_->bicgstab(momView_, Ux_.p, srhsX_.p, prm);
     LduSolveResult ry = ldu_->bicgstab(momView_, Uy_.p, srhsY_.p, prm);
     LduSolveResult rz = ldu_->bicgstab(momView_, Uz_.p, srhsZ_.p, prm);
+    lastUResid_ = std::max(rx.initialResidual, std::max(ry.initialResidual, rz.initialResidual));
     if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
         std::printf("  [mom] it=%d/%d/%d res=%.3e/%.3e/%.3e init=%.3e conv=%d%d%d\n",
                     rx.iterations, ry.iterations, rz.iterations, rx.finalResidual, ry.finalResidual,
@@ -1192,6 +1200,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
         AgmgResult r = agmg_->solve(p_.p, pRhs_.p, pDiag_.p, pAface_.p, ap);
         lastPIters_ = r.cycles;
         lastPRelResid_ = r.initialResidual > 0 ? r.finalResidual / r.initialResidual : r.finalResidual;
+        lastPInitResid_ = r.initialResidual;
         if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
             std::printf("  [p-agmg] it=%d init=%.3e final=%.3e conv=%d\n", r.cycles,
                         r.initialResidual, r.finalResidual, (int)r.converged);
@@ -1206,6 +1215,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
         LduSolveResult r = ldu_->pcg(pView_, p_.p, pRhs_.p, prm);
         lastPIters_ = r.iterations;
         lastPRelResid_ = r.initialResidual > 0 ? r.finalResidual / r.initialResidual : r.finalResidual;
+        lastPInitResid_ = r.initialResidual;
         if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
             std::printf("  [p]   it=%d init=%.3e final=%.3e conv=%d\n", r.iterations, r.initialResidual, r.finalResidual, (int)r.converged);
         }
@@ -1275,7 +1285,7 @@ void Simulation::turbulenceCorrect(bool finalOuter)
                                steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
         launch_pin_omega_cells(G_, omWallCell_.p, k_.p, static_cast<float>(nu_),
                                scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
-        ldu_->bicgstab(scView_, om_.p, scRhs_.p, prm);
+        { LduSolveResult rOm = ldu_->bicgstab(scView_, om_.p, scRhs_.p, prm); lastOmResid_ = rOm.initialResidual; }
         launch_sst_bounds(G_, k_.p, om_.p, static_cast<float>(nu_), 1e-15f);
         launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
         launch_grad_scalar(G_, om_.p, omb_.p, gOm_.p);
@@ -1287,7 +1297,7 @@ void Simulation::turbulenceCorrect(bool finalOuter)
         launch_scalar_assemble(G_, sK, phi_.p, gK_.p, diffCell_.p, nutB_.p, srcK_.p, sinkK_.p,
                                dt, backward_, steady_ ? relaxKe_ : 1.0f,
                                steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
-        ldu_->bicgstab(scView_, k_.p, scRhs_.p, prm);
+        { LduSolveResult rK = ldu_->bicgstab(scView_, k_.p, scRhs_.p, prm); lastKResid_ = rK.initialResidual; }
         launch_sst_bounds(G_, k_.p, om_.p, static_cast<float>(nu_), 1e-15f);
         launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
         launch_grad_scalar(G_, k_.p, kb_.p, gK_.p);
@@ -1817,6 +1827,9 @@ void Simulation::writeJson()
         meta["scheme_divU"] = fc_.schemes.divU;
         meta["scheme_ddt"] = fc_.schemes.ddt;
     }
+    meta["residual_control"] = residualControlOn_;
+    meta["stopped_by_residual"] = stoppedByResidual_;
+    meta["stopped_at_step"] = stoppedStep_;
     j["meta"] = meta;
     j["columns"] = {"t", "alpha_deg", "CL", "CD", "Cm", "p_iters", "p_resid", "ms", "Co"};
 
@@ -1839,7 +1852,13 @@ void Simulation::writeJson()
         }
     }
     j["data"] = data;
-    j["series"] = json{{"t", sT}, {"alpha_deg", sA}, {"CL", sCL}, {"CD", sCD}, {"Cm", sCm}, {"Co", sCo}};
+    json sResP = json::array(), sResU = json::array(), sResK = json::array(), sResOm = json::array();
+    for (size_t i = 0; i < series_.resP.size(); ++i) {
+        sResP.push_back(series_.resP[i]); sResU.push_back(series_.resU[i]);
+        sResK.push_back(series_.resK[i]); sResOm.push_back(series_.resOm[i]);
+    }
+    j["series"] = json{{"t", sT}, {"alpha_deg", sA}, {"CL", sCL}, {"CD", sCD}, {"Cm", sCm}, {"Co", sCo},
+                       {"res_p", sResP}, {"res_U", sResU}, {"res_k", sResK}, {"res_omega", sResOm}};
     j["artifact_index"] = artifactIdx;
     nArtifacts_ = static_cast<int>(artifactIdx.size());
 
@@ -2169,6 +2188,10 @@ void Simulation::run()
         series_.pIters.push_back(lastPIters_);
         series_.pResid.push_back(lastPRelResid_);
         series_.Co.push_back((double)coMax);
+        series_.resP.push_back(lastPInitResid_);
+        series_.resU.push_back(lastUResid_);
+        series_.resK.push_back(lastKResid_);
+        series_.resOm.push_back(lastOmResid_);
 
         hipCheck(hipDeviceSynchronize(), "sync");
         if (opt_.verbose && curStep_ <= 3) {
@@ -2184,6 +2207,19 @@ void Simulation::run()
         const double ms = std::chrono::duration<double, std::milli>(Clock::now() - s0).count();
         lastStepMs = ms;
         series_.ms.push_back(ms);
+        if (residualControlOn_) {
+            const bool okP = rcP_ <= 0.0 || lastPInitResid_ < rcP_;
+            const bool okU = rcU_ <= 0.0 || lastUResid_ < rcU_;
+            const bool okK = rcK_ <= 0.0 || lastKResid_ < rcK_;
+            const bool okO = rcOmega_ <= 0.0 || lastOmResid_ < rcOmega_;
+            if (okP && okU && okK && okO) {
+                stoppedByResidual_ = true; stoppedStep_ = step;
+                if (!opt_.quiet)
+                    std::printf("fvmcfd: residualControl reached at step %lld (p=%.3e U=%.3e k=%.3e omega=%.3e)\n",
+                                step, lastPInitResid_, lastUResid_, lastKResid_, lastOmResid_);
+                break;
+            }
+        }
 
         if (!opt_.quiet && (opt_.printEvery > 0) && (step % opt_.printEvery == 0 || step == steps_)) {
             if (steady_) {

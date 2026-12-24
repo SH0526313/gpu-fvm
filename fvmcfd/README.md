@@ -42,7 +42,10 @@ build\fvmcfd.exe devices
 | 线性求解器 | LDU 矩阵，BiCGStab（Jacobi 预条件、真残差重启，**标量驻留设备**，每 8 步才回传一次残差）与 PCG（Jacobi）；压力与 pcorr 用**聚合代数多重网格** `AgmgSolver`（piecewise-constant P、Galerkin 粗算子、damped-Jacobi V-cycle + MG 预条件 PCG，标量驻留设备、粗网格平台合并压缩层级、共享内存并行 Cholesky + 显式逆矩阵做并行粗网格 matvec）；`FVMCFD_NO_AGMG=1` 回退 Jacobi-PCG，`FVMCFD_AGMG_GS=1` 启用着色 Gauss–Seidel 平滑（更准但更慢，默认关） |
 | 输出 | JSON 时序 + summary（含 artifact 过滤窗、`summary_unfiltered`、Co、jitter 自检）；`--write-profiles` 2D 中轴线 CSV；`--fields-dir <dir>`（配合 `--write-fields-every N`）写**自洽 OpenFOAM 算例**：`constant/polyMesh/{points,faces,owner,neighbour,boundary}` + `system/`、`constant/` 字典拷贝 + 每时刻 `U,p,k,omega,nut,phi`；边界保留原 BC 类型，`value` 为当前面值，`freestreamValue`/`inletValue` 为参考值；`phi` 为相对通量（internal=nInternalFaces）；支持 `--time <t>` 重启（读回 `phi` 做 ddtCorr；已验证 `foamToVTK` 可读、重启 CL 差 0.0022/20 步） |
 
-**明确未做**：VOF 多相/自由面、可压流、滑移面/网格变形/自适应、`cyclic`/`AMI` 耦合边界、全系列壁面函数；稳态 α≥8° 的分离流（OpenFOAM 自身也不收敛），`residualControl` 提前停止；3D 非定常基准。
+**明确未做**：VOF 多相/自由面、可压流、滑移面/网格变形/自适应、`cyclic`/`AMI` 耦合边界、全系列壁面函数；稳态 α≥8° 的分离流（OpenFOAM 自身也不收敛）；3D 非定常基准。
+
+
+**residualControl（已做，2026-12-24）**：`fvSolution` 的 `SIMPLE`/`PIMPLE` 块内 `residualControl { p ...; U ...; k ...; omega ...; }`（key 支持正则，如 `(k|omega)`）。四个场都低于阈值即停；JSON 的 `meta.stopped_by_residual / stopped_at_step` 和 `series.res_p/res_U/res_k/res_omega` 记录残差时程。残差 = 该方程线性求解的 initialResidual（U 取三分量最大）。
 
 ## 3. 命令行
 

@@ -1336,6 +1336,19 @@ void read_solution_settings(FoamCase& c, const std::string& system_dir)
             const double vo = relax_for("omega"); if (vo > 0.0) p.relaxOmega = vo;
         }
     }
+    // residualControl: dict of field -> tolerance (keys may be regex such as "(k|omega)")
+    const DictNode* rc = find_exact(d, "residualControl");
+    if (!rc && pimple && pimple->isDict) rc = find_exact(pimple->sub, "residualControl");
+    if (rc && rc->isDict) {
+        for (const DictNode& e : rc->sub) {
+            if (e.isDict || e.key.empty() || e.key[0] == '$') continue;
+            const double v = node_scalar(e, path + ": residualControl/" + e.key);
+            if (regex_key_match(e.key, "p")) { p.hasResidualControl = true; p.residP = v; }
+            else if (regex_key_match(e.key, "U")) { p.hasResidualControl = true; p.residU = v; }
+            else if (regex_key_match(e.key, "k")) { p.hasResidualControl = true; p.residK = v; }
+            else if (regex_key_match(e.key, "omega")) { p.hasResidualControl = true; p.residOmega = v; }
+        }
+    }
 }
 
 }  // namespace
