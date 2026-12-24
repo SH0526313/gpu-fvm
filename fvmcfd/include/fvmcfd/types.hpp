@@ -47,6 +47,8 @@ struct PolyMesh {
         std::string transformType;   // cyclic: "rotational" or "translational"
         Vec3 rotationAxis{0.0, 0.0, 1.0};
         Vec3 rotationCentre{0.0, 0.0, 0.0};
+        bool hasRotationAxis = false;
+        bool hasRotationCentre = false;
     };
     std::vector<Patch> patches;
     struct CellZone {

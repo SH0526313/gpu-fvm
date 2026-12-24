@@ -174,6 +174,11 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **旋转 cyclic（2026-12-24）**：cyclic 边界读 `transformType rotational` / `rotationAxis` / `rotationCentre`。配对：A 面绕轴旋转 θ（两 patch 质心在垂直于轴平面内的夹角）后与 B 面按面心+顶点集匹配，并检查 A 外法向；合并后每个面存旋转描述符 `PolyMesh.faceRotAxis/faceRotCentre/faceRotAngle`（`faceShift` 对旋转面为 0）。几何：`mesh_geom` 用该旋转把 neighbour 面/顶点/单元中心变换到 owner 帧（体积/重心/d/w）；kernel：`k_limited_grad`、momentum linearUpwind 对 neighbour 侧用旋转面心（`GpuGeom.faceRot*`）；持久化：`writePolyMesh` 写 `faceRot`，`readFoamCase` 读回。owner<neighbour 交换时角度取反。验证：四分之一圆环纯导热（内壁 0 外壁 1）→ T 沿 θ 均匀，径向对解析 ln(r/r1)/ln(r2/r1) 误差 0.023（nr=4）→ 0.0018（nr=16）✓；写出的 mesh 含 faceRot（2501 B），从 out 目录重启 ok；回归 3 例 PASS。
 
+
+**rotcyc-review 修复（2026-12-24）**：按只读审码修了导入侧问题：外法向检查改为 `dot(R(θ)·Sf_A, Sf_B)<0`（不再依赖弦向，顺时针/大角度也对）；`rotationAxis/rotationCentre` 用 `has*` 标志、两 patch 声明不一致报错、`transformType` 不一致报错；owner==neighbour（一单元厚周期）明确报错；`read_face_rot` 校验条数==nFaces、有 cyclic patch 时不读旧 faceRot；solver 对 faceRot 尺寸不符直接报错；`k_grad_scalar` 对 neighbour cell 用旋转后的外法向 −R(θ)·Sf。
+
+**已知限制（rotcyc-review P0，未做）**：vector/tensor 场跨旋转 cyclic 面的插值未旋转（U、gradU、gradP、H 等 kernel / `k_grad_vector` / `k_limit_grad_u`）；隐式动量耦合是标量 LDU，无法表示 3×3 旋转块；动网格下 rotation 描述符不会随平移更新。旋转 cyclic 目前只在**标量/正交导热**算例验证过（圆环 T 导热 ✓），矢量流场请勿依赖。
+
 ## 3. 命令行
 
 ```

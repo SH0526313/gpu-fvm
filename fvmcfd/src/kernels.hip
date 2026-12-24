@@ -7,6 +7,21 @@
 #include <cmath>
 
 
+__device__ inline void rot_vec_f(float ax, float ay, float az, float ang,
+                                 float vx, float vy, float vz,
+                                 float& ox, float& oy, float& oz)
+{
+    const float len = sqrtf(ax * ax + ay * ay + az * az);
+    const float inv = len > 0.0f ? 1.0f / len : 0.0f;
+    ax *= inv; ay *= inv; az *= inv;
+    const float ca = cosf(ang), sa = sinf(ang);
+    const float kv = ax * vx + ay * vy + az * vz;
+    const float cxv = ay * vz - az * vy, cyv = az * vx - ax * vz, czv = ax * vy - ay * vx;
+    ox = vx * ca + cxv * sa + ax * kv * (1.0f - ca);
+    oy = vy * ca + cyv * sa + ay * kv * (1.0f - ca);
+    oz = vz * ca + czv * sa + az * kv * (1.0f - ca);
+}
+
 __device__ inline void rot_about_f(float px, float py, float pz, float ax, float ay, float az,
                                    float cx, float cy, float cz, float ang,
                                    float& ox, float& oy, float& oz)
@@ -352,10 +367,18 @@ __global__ void k_grad_scalar(GpuGeom G, const float* fld, const float* fb, floa
         }
         const float m = G.mask[f];
         // Sf points out of the owner only; it is inward for the neighbour cell.
-        const float sgn = (f < G.nIntFaces && G.owner[f] != P) ? -1.0f : 1.0f;
-        gx += sgn * G.Sfx[f] * v * m;
-        gy += sgn * G.Sfy[f] * v * m;
-        gz += sgn * G.Sfz[f] * v * m;
+        float sgn = (f < G.nIntFaces && G.owner[f] != P) ? -1.0f : 1.0f;
+        float sx = G.Sfx[f], sy = G.Sfy[f], sz = G.Sfz[f];
+        if (f < G.nIntFaces && G.owner[f] != P && G.faceRotAngle != nullptr && G.faceRotAngle[f] != 0.0f) {
+            // outward normal in the neighbour cell's frame: -R(theta)*Sf_owner
+            float rx, ry, rz;
+            rot_vec_f(G.faceRotAxX[f], G.faceRotAxY[f], G.faceRotAxZ[f], G.faceRotAngle[f],
+                      sx, sy, sz, rx, ry, rz);
+            sx = -rx; sy = -ry; sz = -rz; sgn = 1.0f;
+        }
+        gx += sgn * sx * v * m;
+        gy += sgn * sy * v * m;
+        gz += sgn * sz * v * m;
     }
     const float invV = 1.0f / G.V[P];
     const int n = G.nCells;

@@ -1070,6 +1070,8 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
         }
         upD(fshx_, shx); upD(fshy_, shy); upD(fshz_, shz);
     }
+    if (!fc_.mesh.faceRotAngle.empty() && fc_.mesh.faceRotAngle.size() != static_cast<size_t>(nFaces_))
+        throw std::runtime_error("faceRot descriptor count does not match nFaces");
     if (fc_.mesh.faceRotAngle.size() == static_cast<size_t>(nFaces_)) {
         std::vector<double> ax(nFaces_, 0.0), ay(nFaces_, 0.0), az(nFaces_, 0.0);
         std::vector<double> cxq(nFaces_, 0.0), cyq(nFaces_, 0.0), czq(nFaces_, 0.0), an(nFaces_, 0.0);
