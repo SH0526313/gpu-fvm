@@ -103,6 +103,11 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **性能（2026-12-24 perf 子代理，逐位回归 6 案例 0 diff）**：fanSource 投影改设备端归约（每 fan 一个 block，只 D2H nFan 个 double），压力组装直接写 pAface（删全量 negate_copy），kOmegaSST 不再重复 gradU；fan 投影微基准 1.04ms→0.10ms/outer。
 
+
+**能量/温度标量 T（2026-12-24，可压缩 thermo 的第一步）**：读 `0/T`（可选）与 `constant/temperatureProperties`（`alpha <v>;` 常量扩散系数）。每步解：`∂T/∂t + ∇·(φT) − ∇·(α∇T) = 0`（steady 用 SIMPLE 松弛 relaxUe_，unsteady 用 Euler/backward，DA 场边界同 k/omega 的标量 BC：fixedValue / zeroGradient / inletOutlet / empty / symmetry）。稳态/非稳态、`--fields-dir` 写 T、残差归入 U 的 residualControl 检查（未单独加 T 阈值）。
+测试：周期通道（bottom T=0、top T=1，α=1e-5，均匀 x 流）→ 3000 步 T= [0.0625,0.1875,…,0.9375]（线性），x 向变化 1e-6；无流纯导热同解。
+注意：这是被动标量/常 α 的能量方程，还不是可压 thermo（无状态方程、无压力功、无变 ρ）。
+
 ## 3. 命令行
 
 ```

@@ -1706,6 +1706,7 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
     c.k = read_field_file(timeDir + "/k", "k", 1, m, false);
     c.omega = read_field_file(timeDir + "/omega", "omega", 1, m, false);
     c.nut = read_field_file(timeDir + "/nut", "nut", 1, m, false);
+    c.T = read_field_file(timeDir + "/T", "T", 1, m, false);
 
     read_time_settings(c, systemDir);
     read_motion_settings(c, constantDir);
@@ -1713,6 +1714,10 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
     read_transport_settings(c, constantDir);
     read_scheme_settings(c, systemDir);
     read_solution_settings(c, systemDir);
+    {
+        const Dict d = read_dict_file(constantDir + "/temperatureProperties", false);
+        if (const DictNode* v = find_exact(d, "alpha")) c.alphaT = node_scalar(*v, "temperatureProperties");
+    }
 
     // constant/fvOptions: minimal box momentum source subset
     {

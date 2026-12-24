@@ -177,7 +177,8 @@ int mapNutBc(const std::string& raw)
 
 struct BcHost {
     int nBF = 0;
-    std::vector<int> typeU, typeP, typeK, typeOm, typeNut, forceMask;
+    std::vector<int> typeU, typeP, typeK, typeOm, typeNut, typeT, forceMask;
+    std::vector<float> inT, tb;
     std::vector<float> inUx, inUy, inUz, inP, inK, inOm;
     std::vector<float> ubx, uby, ubz, pb, kb, omb;
 };
@@ -229,6 +230,8 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
     b.typeK.assign(n, BCS_ZEROGRAD);
     b.typeOm.assign(n, BCS_ZEROGRAD);
     b.typeNut.assign(n, BCN_NORMAL);
+    b.typeT.assign(n, BCS_ZEROGRAD);
+    b.inT.assign(n, 0.f); b.tb.assign(n, 0.f);
     b.forceMask.assign(n, 0);
     b.inUx.assign(n, 0.f); b.inUy.assign(n, 0.f); b.inUz.assign(n, 0.f);
     b.inP.assign(n, 0.f); b.inK.assign(n, 0.f); b.inOm.assign(n, 0.f);
@@ -258,8 +261,10 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
             to = mapObc(od.type);
             tn = mapNutBc(nd.type);
         }
+        int tt = BCS_ZEROGRAD;
+        if (fc.T.present && fc.T.bc.size() > pi) tt = mapKbc(fc.T.bc[pi].type);
         if (P.type == "empty") {
-            tu = BCU_EMPTY; tp = BCP_EMPTY; tk = BCS_EMPTY; to = BCS_EMPTY; tn = BCN_NORMAL;
+            tu = BCU_EMPTY; tp = BCP_EMPTY; tk = BCS_EMPTY; to = BCS_EMPTY; tn = BCN_NORMAL; tt = BCS_EMPTY;
         }
         for (int i = 0; i < nF; ++i) {
             b.typeU[off + i] = tu;
@@ -267,6 +272,7 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
             b.typeK[off + i] = tk;
             b.typeOm[off + i] = to;
             b.typeNut[off + i] = tn;
+            b.typeT[off + i] = tt;
         }
         if (P.type != "empty") {
             readVecSource(ud, tu == BCU_FIXED ? 0 : (tu == BCU_FREESTREAM ? 1 : (tu == BCU_INLETOUTLET ? 2 : -1)),
@@ -274,6 +280,11 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
             readVecSource(ud, 0, off, nF, b.ubx, b.uby, b.ubz);
             readScalarSource(pd, tp == BCP_FIXED ? 0 : (tp == BCP_FREESTREAM ? 1 : (tp == BCP_INLETOUTLET ? 2 : -1)), off, nF, b.inP);
             readScalarSource(pd, 0, off, nF, b.pb);
+            if (fc.T.present && fc.T.bc.size() > pi) {
+                const PatchFieldData& td = fc.T.bc[pi];
+                readScalarSource(td, tt == BCS_FIXED ? 0 : (tt == BCS_INLETOUTLET ? 2 : -1), off, nF, b.inT);
+                readScalarSource(td, 0, off, nF, b.tb);
+            }
             if (model == 1) {
                 readScalarSource(kd, tk == BCS_FIXED ? 0 : (tk == BCS_INLETOUTLET ? 2 : -1), off, nF, b.inK);
                 readScalarSource(kd, 0, off, nF, b.kb);
@@ -420,6 +431,9 @@ private:
     DBuf<float> Ux_, Uy_, Uz_, Uox_, Uoy_, Uoz_, Uo2x_, Uo2y_, Uo2z_;
     DBuf<float> Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, inUx_, inUy_, inUz_;
     DBuf<int> bcU_, bcP_, bcK_, bcOm_, bcNut_, forceMask_;
+    DBuf<int> bcT_;
+    DBuf<float> inT_, T_, To_, To2_, Tb_, vfT_, refT_, gT_, alphaCell_, alphaB_, srcT_, sinkT_;
+    bool haveT_ = false;
     DBuf<float> inP_, inK_, inOm_;
     DBuf<float> p_, pb_, vfP_, refP_;
     DBuf<float> k_, ko_, ko2_, kb_, vfK_, refK_;
@@ -1050,6 +1064,7 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
 
     bcU_.up(bc.typeU); bcP_.up(bc.typeP);
     bcK_.up(bc.typeK); bcOm_.up(bc.typeOm); bcNut_.up(bc.typeNut); forceMask_.up(bc.forceMask);
+    bcT_.up(bc.typeT);
 
     if (model_ == 1) {
         if (fc_.k.internal.size() != static_cast<size_t>(nCells_) || fc_.omega.internal.size() != static_cast<size_t>(nCells_))
@@ -1074,6 +1089,19 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
         omb_.alloc(nBF_, true); inOm_.alloc(nBF_, true); vfOm_.alloc(nBF_, true); refOm_.alloc(nBF_, true);
     }
     nutB_.alloc(nBF_, true);
+    haveT_ = fc_.T.present;
+    if (haveT_) {
+        if (fc_.T.internal.size() != static_cast<size_t>(nCells_)) throw std::runtime_error("T internal size mismatch");
+        std::vector<float> tt(nCells_);
+        for (int i = 0; i < nCells_; ++i) tt[i] = static_cast<float>(fc_.T.internal[i]);
+        T_.up(tt); To_.up(tt); To2_.up(tt);
+        Tb_.up(bc.tb); inT_.up(bc.inT); vfT_.alloc(nBF_, true); refT_.alloc(nBF_, true);
+        gT_.alloc(3ULL * nCells_, true);
+        alphaCell_.alloc(nCells_, true); alphaB_.alloc(nBF_, true);
+        srcT_.alloc(nCells_, true); sinkT_.alloc(nCells_, true);
+        launch_fill(alphaCell_.p, static_cast<float>(fc_.alphaT), nCells_);
+        launch_fill(alphaB_.p, static_cast<float>(fc_.alphaT), nBF_);
+    }
 
     gU_.alloc(9ULL * nCells_, true); gP_.alloc(3ULL * nCells_, true);
     gK_.alloc(3ULL * nCells_, true); gOm_.alloc(3ULL * nCells_, true);
@@ -1761,6 +1789,7 @@ void Simulation::writeFields(const std::string& dir, double time)
     const std::filesystem::path out = std::filesystem::path(dir) / tbuf;
     std::filesystem::create_directories(out);
     std::vector<float> ux(nCells_), uy(nCells_), uz(nCells_), pp(nCells_), kk, oo, nutv;
+    std::vector<float> Tv, Tbv, iTv;
     Ux_.dl(ux.data()); Uy_.dl(uy.data()); Uz_.dl(uz.data()); p_.dl(pp.data());
     std::vector<float> ubx(nBF_), uby(nBF_), ubz(nBF_), pbv(nBF_), kbv, obv, nutbv;
     Ubx_.dl(ubx.data()); Uby_.dl(uby.data()); Ubz_.dl(ubz.data()); pb_.dl(pbv.data());
@@ -1777,6 +1806,10 @@ void Simulation::writeFields(const std::string& dir, double time)
     if (model_ >= 1) {
         nutv.resize(nCells_); nutbv.resize(nBF_);
         nut_.dl(nutv.data()); nutB_.dl(nutbv.data());
+    }
+    if (haveT_) {
+        Tv.resize(nCells_); Tbv.resize(nBF_); iTv.resize(nBF_);
+        T_.dl(Tv.data()); Tb_.dl(Tbv.data()); inT_.dl(iTv.data());
     }
     auto hdr = [&](std::ofstream& f, const char* cls, const char* obj, const char* dims) {
         f << "FoamFile\n{\n    format ascii;\n    class " << cls << ";\n    location \"" << tbuf
@@ -1873,6 +1906,10 @@ void Simulation::writeFields(const std::string& dir, double time)
         // SST and LES both write nut (LES has no k/omega transport equations).
         writeField("nut", fc_.nut.present ? fc_.nut : emptyField, "volScalarField", "[0 2 -1 0 0 0 0]", 1,
                    nutv, zero3, zero3, nutbv, zero3, zero3, zero3, zero3, zero3);
+    }
+    if (haveT_) {
+        writeField("T", fc_.T.present ? fc_.T : emptyField, "volScalarField", "[0 0 0 1 0 0 0 0]", 1,
+                   Tv, zero3, zero3, Tbv, zero3, zero3, iTv, zero3, zero3);
     }
     // phi (relative face flux): lets a restart continue with the exact pressure-corrected
     // flux (OpenFOAM-style surfaceScalarField; internalField is what our reader uses).
@@ -2287,6 +2324,22 @@ void Simulation::run()
             }
         }
 
+        if (haveT_) {
+            launch_bc_scalar(G_, bcT_.p, inT_.p, T_.p, Tb_.p, vfT_.p, refT_.p, phi_.p);
+            launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
+            GpuS sT = gpuS(T_, To_, To2_, Tb_, vfT_, refT_);
+            LduSolverParams prmT;
+            prmT.maxIter = opt_.maxIterTurb;
+            prmT.tolerance = opt_.absTol;
+            prmT.relTol = turbRelTol_;
+            launch_scalar_assemble(G_, sT, phi_.p, gT_.p, alphaCell_.p, alphaB_.p, srcT_.p, sinkT_.p,
+                                   static_cast<float>(dt_), backward_, steady_ ? relaxUe_ : 1.0f, steady_ ? 1 : 0,
+                                   scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
+            ldu_->bicgstab(scView_, T_.p, scRhs_.p, prmT);
+            launch_bc_scalar(G_, bcT_.p, inT_.p, T_.p, Tb_.p, vfT_.p, refT_.p, phi_.p);
+            launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
+        }
+
         // --- robustness: non-finite detection + rollback (FVMCFD_ROLLBACK=1) ---
         if (rollback_) {
             bool finite = true;
@@ -2350,6 +2403,7 @@ void Simulation::run()
                 launch_copy(ko_.p, ko2_.p, nCells_); launch_copy(k_.p, ko_.p, nCells_);
                 launch_copy(omo_.p, omo2_.p, nCells_); launch_copy(om_.p, omo_.p, nCells_);
             }
+            if (haveT_) { launch_copy(To_.p, To2_.p, nCells_); launch_copy(T_.p, To_.p, nCells_); }
         }
 
         const double alphaDeg = baseAlphaDeg_ +

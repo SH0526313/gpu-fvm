@@ -217,6 +217,8 @@ struct FoamCase {
     TransportSettings transport;
     TurbulenceSettings turbulence;
     ForceSettings force;
+    FieldData T;            // optional passive/energy scalar T
+    double alphaT = 0.0;     // diffusivity from constant/temperatureProperties (alpha)
     std::vector<MomentumSourceSettings> sources;
     std::vector<PorousSourceSettings> porous;
     std::vector<FanSourceSettings> fan;
