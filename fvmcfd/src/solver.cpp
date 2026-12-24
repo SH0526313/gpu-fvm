@@ -544,6 +544,7 @@ private:
               const DBuf<float>& face, const DBuf<float>& vf, const DBuf<float>& ref);
     void rotateTo(double theta);
     void translateTo(double t);
+    void updateRotDescriptors(double thetaMesh, double t);
     void meshVelocity(double t, double thetaPrev = 0.0);
     void correctPhiForMesh();
     void gradientsAll(bool withTurbGrads);
@@ -1265,6 +1266,45 @@ void Simulation::translateTo(double t)
                               sfx0_.p, sfy0_.p, sfz0_.p, sfx_.p, sfy_.p, sfz_.p,
                               kx0_.p, ky0_.p, kz0_.p, kx_.p, ky_.p, kz_.p,
                               cx0_.p, cy0_.p, cz0_.p, cx_.p, cy_.p, cz_.p);
+}
+
+void Simulation::updateRotDescriptors(double thetaMesh, double t)
+{
+    if (!haveFaceRot_) return;
+    // current mesh rigid motion: x -> R(thetaMesh about motion axis/origin) x + d
+    const double axx = motion_.axis[0], axy = motion_.axis[1], axz = motion_.axis[2];
+    const double alen = std::sqrt(axx * axx + axy * axy + axz * axz);
+    const double kx = alen > 0.0 ? axx / alen : 0.0, ky = alen > 0.0 ? axy / alen : 0.0, kz = alen > 0.0 ? axz / alen : 0.0;
+    const double ca = std::cos(thetaMesh), sa = std::sin(thetaMesh), omc = 1.0 - ca;
+    auto rotv = [&](double vx, double vy, double vz, double& ox, double& oy, double& oz) {
+        const double kdotv = kx * vx + ky * vy + kz * vz;
+        const double cx = ky * vz - kz * vy, cy = kz * vx - kx * vz, cz = kx * vy - ky * vx;
+        ox = vx * ca + cx * sa + kx * kdotv * omc;
+        oy = vy * ca + cy * sa + ky * kdotv * omc;
+        oz = vz * ca + cz * sa + kz * kdotv * omc;
+    };
+    const double ox0 = motion_.origin[0], oy0 = motion_.origin[1], oz0 = motion_.origin[2];
+    double dx = 0.0, dy = 0.0, dz = 0.0;
+    if (translationalMotion_) {
+        const double d = t - startTime_;
+        dx = transVel_[0] * d; dy = transVel_[1] * d; dz = transVel_[2] * d;
+    }
+    std::vector<double> ax(nFaces_, 0.0), ay(nFaces_, 0.0), az(nFaces_, 0.0);
+    std::vector<double> cxq(nFaces_, 0.0), cyq(nFaces_, 0.0), czq(nFaces_, 0.0), an(nFaces_, 0.0);
+    for (int f = 0; f < nFaces_; ++f) {
+        const double ang = fc_.mesh.faceRotAngle.empty() ? 0.0 : fc_.mesh.faceRotAngle[static_cast<size_t>(f)];
+        an[f] = ang;
+        if (ang == 0.0) continue;
+        const Vec3& A = fc_.mesh.faceRotAxis[static_cast<size_t>(f)];
+        const Vec3& Cc = fc_.mesh.faceRotCentre[static_cast<size_t>(f)];
+        double rx, ry, rz;
+        rotv(A.x, A.y, A.z, rx, ry, rz);
+        ax[f] = rx; ay[f] = ry; az[f] = rz;
+        rotv(Cc.x - ox0, Cc.y - oy0, Cc.z - oz0, rx, ry, rz);
+        cxq[f] = rx + ox0 + dx; cyq[f] = ry + oy0 + dy; czq[f] = rz + oz0 + dz;
+    }
+    upD(frax_, ax); upD(fray_, ay); upD(fraz_, az);
+    upD(frcx_, cxq); upD(frcy_, cyq); upD(frcz_, czq); upD(frang_, an);
 }
 
 void Simulation::meshVelocity(double t, double thetaPrev)
@@ -2342,6 +2382,7 @@ void Simulation::run()
     const double theta0 = motion_.angleAt(startTime_);
     prevTheta_ = theta0;
     if (motion_.enabled) rotateTo(theta0);
+    if (motion_.enabled && haveFaceRot_) updateRotDescriptors(theta0, startTime_);
     // Restart: reconstruct the mesh flux of the PREVIOUS time step (average angle velocity
     // over [startTime-dt, startTime], evaluated on the startTime geometry) so that the
     // ddtCorr flux of the first restarted step matches a continuous run.
@@ -2467,6 +2508,7 @@ void Simulation::run()
             const double thetaNew = motion_.angleAt(tNew);
             rotateTo(thetaNew);
             if (translationalMotion_) translateTo(tNew);
+            if (haveFaceRot_) updateRotDescriptors(thetaNew, tNew);
             meshVelocity(tNew, prevTheta_);
             if (fc_.pimple.correctPhi && (std::fabs(thetaNew - prevTheta_) > 1e-12 || translationalMotion_)) {
                 const auto tc0 = Clock::now();
