@@ -1377,7 +1377,7 @@ void Simulation::momentumSolve(bool finalOuter)
     if (!srcSpec_.empty())
         launch_momentum_source_sel(G_, srcSpecD_.p, srcSelD_.p, static_cast<int>(srcSpec_.size() / 9), mRhsX_.p, mRhsY_.p, mRhsZ_.p);
     if (!porSpec_.empty())
-        launch_porous_source_sel(G_, porSpecD_.p, porSelD_.p, static_cast<int>(porSpec_.size() / 8), static_cast<float>(rho_ * nu_), static_cast<float>(rho_), Ux_.p, Uy_.p, Uz_.p, mDiag_.p);
+        launch_porous_source_sel(G_, porSpecD_.p, porSelD_.p, static_cast<int>(porSpec_.size() / 8), static_cast<float>(rho_ * nu_), static_cast<float>(rho_), Ux_.p, Uy_.p, Uz_.p, mDiag_.p, comp_ ? rhoThermo_.p : nullptr);
     if (!fan_.empty()) {
         const int nFan = static_cast<int>(fan_.size());
         launch_fan_projection(fanOffD_.p, fanIdxD_.p, fanVolD_.p, Ux_.p, Uy_.p, Uz_.p,

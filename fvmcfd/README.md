@@ -165,6 +165,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **comp_ 下局部 ρ（2026-12-24）**：force 计算 `k_force_faces` 加可选 `rhoCell`（comp_ 传 `rhoThermo_`：μ 用 ρP，压力项 ρP*pb*Sf）；`totalPressure` 的 p BC `k_bc_p` 加可选 `rhoFace`（comp_ 传 `rhof_`，0.5ρ|U|² 用局部 ρ）。测：comp_duct 30 步 CD 0.0918363，回归 3 例 PASS diff 0。仍剩：porous/fan 源项用常数 ρ（buoyancy 的 rho0 是 Boussinesq 参考密度，保留）。
 
+
+**porous 源项局部 ρ（2026-12-24）**：`k_porous_source_sel` 加可选 `rhoCell`（comp_ 传 `rhoThermo_`：μ 按 ρ 比例缩放为 μP=μ·ρP/ρ_ref，惯性项 0.5·ρP·f·|U|）。回归 3 例 PASS diff 0；porous 案例冒烟可跑。仍剩 fanSource（每个 fan 的 dp 用标量 ρ）。
+
 ## 3. 命令行
 
 ```

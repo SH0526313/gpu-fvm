@@ -1551,23 +1551,27 @@ void launch_momentum_source_sel(const GpuGeom& G, const float* spec, const int* 
 }
 
 __global__ void k_porous_source_sel(GpuGeom G, const float* spec, const int* sel, int nSrc, float mu, float rho,
-                                    const float* Ux, const float* Uy, const float* Uz, float* diag)
+                                    const float* Ux, const float* Uy, const float* Uz, float* diag,
+                                    const float* rhoCell)
 {
     const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (P >= G.nCells) return;
     const float um = sqrtf(Ux[P] * Ux[P] + Uy[P] * Uy[P] + Uz[P] * Uz[P]);
+    const float rhoP = rhoCell ? rhoCell[P] : rho;
+    const float muP = rhoCell ? mu * (rhoP / fmaxf(rho, 1e-30f)) : mu;   // mu was rho_ref*nu
     for (int s = 0; s < nSrc; ++s) {
         if (!sel[(long long)s * G.nCells + P]) continue;
         const float* q = spec + 8 * s;
-        diag[P] += (mu * q[6] + 0.5f * rho * q[7] * um) * G.V[P];
+        diag[P] += (muP * q[6] + 0.5f * rhoP * q[7] * um) * G.V[P];
     }
 }
 
 void launch_porous_source_sel(const GpuGeom& G, const float* spec, const int* sel, int nSrc, float mu, float rho,
-                              const float* Ux, const float* Uy, const float* Uz, float* diag)
+                              const float* Ux, const float* Uy, const float* Uz, float* diag,
+                              const float* rhoCell)
 {
     if (nSrc <= 0) return;
-    k_porous_source_sel<<<gridFor(G.nCells), kBlock>>>(G, spec, sel, nSrc, mu, rho, Ux, Uy, Uz, diag);
+    k_porous_source_sel<<<gridFor(G.nCells), kBlock>>>(G, spec, sel, nSrc, mu, rho, Ux, Uy, Uz, diag, rhoCell);
 }
 
 // Per-fan projection sum: one block per fan, grid-stride over the fan's cells,
