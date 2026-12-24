@@ -135,6 +135,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **writeControl / writeInterval（2026-12-24）**：controlDict 的 `writeControl timeStep|runTime|adjustableRunTime` 与 `writeInterval` 生效（给了 `--fields-dir` 且未给 `--write-fields-every` 时）：`timeStep` → `step % round(writeInterval)==0`；`runTime/adjustableRunTime` → `t >= 上次写入 + writeInterval`。循环结束若最后一步没写再补写一次。测：cavity_re100 12 步、writeInterval 5 → 写出时间目录 0.025 / 0.05 / 0.06 ✓；writeControl runTime、writeInterval 0.02 → 0.02 / 0.04 / 0.06 ✓。回归 3 例 PASS diff 0。
 
+
+**probes functionObject（2026-12-24）**：controlDict 的 `functions { probes { type probes; points ((x y z) ...); fields (U p); } }` → 对每个点找最近 cell，在每次写场时 + 结束各采一行 `Ux,Uy,Uz,p,T`，写到 `<out.json>.probes.csv`（表头 time,Ux0,…）。测：cavity_re100 12 步、writeInterval 5 → 0.025 / 0.05 / 0.06 三行 ✓。回归 3 例 PASS diff 0。
+
 ## 3. 命令行
 
 ```

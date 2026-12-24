@@ -1314,6 +1314,28 @@ void read_time_settings(FoamCase& c, const std::string& system_dir)
         const std::string t = node_word(*ty, path + ": functions/" + fn.key);
         if (t == "forceCoeffs" && !coeffs) coeffs = &fn;
         if (t == "forces" && !forces) forces = &fn;
+        if (t == "probes" && !c.probes.enabled) {
+            const DictNode* pts = find_exact(fn.sub, "points");
+            if (pts) {
+                c.probes.enabled = true;
+                const auto& tk = pts->toks;
+                size_t i = 0;
+                while (i < tk.size() && tk[i] != "(") ++i;
+                ++i;
+                while (i < tk.size() && tk[i] == "(") {
+                    ++i;
+                    Vec3 p3{0, 0, 0};
+                    try {
+                        p3.x = std::stod(tk[i]); p3.y = std::stod(tk[i + 1]); p3.z = std::stod(tk[i + 2]);
+                    } catch (...) { break; }
+                    i += 3;
+                    if (i < tk.size() && tk[i] == ")") ++i;
+                    c.probes.points.push_back(p3);
+                    while (i < tk.size() && tk[i] == ",") ++i;
+                }
+                if (const DictNode* fl = find_exact(fn.sub, "fields")) c.probes.fields = node_word_list(*fl, path);
+            }
+        }
     }
     if (coeffs) {
         c.force.enabled = true;

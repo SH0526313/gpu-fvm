@@ -452,6 +452,8 @@ private:
     DBuf<float> Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, inUx_, inUy_, inUz_;
     DBuf<int> bcU_, bcP_, bcK_, bcOm_, bcNut_, forceMask_;
     DBuf<int> bcT_;
+    std::vector<int> probeCell_;
+    std::ofstream probeFile_;
     DBuf<float> rhoThermo_;
     DBuf<float> inT_, T_, To_, To2_, Tb_, vfT_, refT_, gT_, alphaCell_, alphaB_, srcT_, sinkT_;
     bool haveT_ = false;
@@ -549,6 +551,7 @@ private:
     void debugScalar(const char* name, const DBuf<float>& b);
     void debugVec3(const char* name, const DBuf<float>& x, const DBuf<float>& y, const DBuf<float>& z);
     void writeProfiles();
+    void sampleProbes(double t);
     void prepareFieldsDir(const std::string& dir);
     void writePolyMesh(const std::filesystem::path& dir);
     void writeFields(const std::string& dir, double time);
@@ -1693,6 +1696,22 @@ void Simulation::computeForces(double& CL, double& CD, double& Cm)
     }
 }
 
+void Simulation::sampleProbes(double t)
+{
+    if (!fc_.probes.enabled || probeCell_.empty()) return;
+    if (!probeFile_.is_open()) return;
+    std::vector<float> ux(nCells_), uy(nCells_), uz(nCells_), pp(nCells_), tv;
+    Ux_.dl(ux.data()); Uy_.dl(uy.data()); Uz_.dl(uz.data()); p_.dl(pp.data());
+    if (haveT_) { tv.resize(nCells_); T_.dl(tv.data()); }
+    probeFile_ << t;
+    for (size_t k = 0; k < probeCell_.size(); ++k) {
+        const int c = probeCell_[k];
+        probeFile_ << ',' << ux[c] << ',' << uy[c] << ',' << uz[c] << ',' << pp[c] << ','
+                   << (haveT_ ? tv[c] : 0.0f);
+    }
+    probeFile_ << '\n';
+}
+
 void Simulation::writeProfiles()
 {
     if (nCells_ <= 0) return;
@@ -2301,6 +2320,25 @@ void Simulation::run()
     launch_copy(phiG_.p, phiGoldOld_.p, nFaces_);
 
     curTime_ = startTime_;
+    if (fc_.probes.enabled && !fc_.probes.points.empty()) {
+        std::vector<float> hx(nCells_), hy(nCells_), hz(nCells_);
+        cx_.dl(hx.data()); cy_.dl(hy.data()); cz_.dl(hz.data());
+        probeCell_.resize(fc_.probes.points.size());
+        for (size_t k = 0; k < fc_.probes.points.size(); ++k) {
+            const Vec3& q = fc_.probes.points[k];
+            double best = 1e300; int bi = 0;
+            for (int c = 0; c < nCells_; ++c) {
+                const double dx = hx[c] - q.x, dy = hy[c] - q.y, dz = hz[c] - q.z;
+                const double d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < best) { best = d2; bi = c; }
+            }
+            probeCell_[k] = bi;
+        }
+        probeFile_.open(opt_.outJson + ".probes.csv");
+        probeFile_ << "time";
+        for (size_t k = 0; k < probeCell_.size(); ++k) probeFile_ << ",Ux" << k << ",Uy" << k << ",Uz" << k << ",p" << k << ",T" << k;
+        probeFile_ << "\n";
+    }
     double lastWriteT = startTime_;
     bool wroteLastStep = false;
     const auto wallStart = Clock::now();
@@ -2555,6 +2593,7 @@ void Simulation::run()
                 }
             }
             if (doWrite) { writeFields(opt_.fieldsDir, tNew); lastWriteT = tNew; wroteLastStep = true; }
+            if (doWrite && fc_.probes.enabled) sampleProbes(tNew);
         }
     }
 
@@ -2576,6 +2615,7 @@ void Simulation::run()
         writeFields(opt_.fieldsDir, steady_ ? startTime_ + static_cast<double>(steps_)
                                             : curTime_);
     }
+    if (fc_.probes.enabled) sampleProbes(steady_ ? startTime_ + static_cast<double>(steps_) : curTime_);
     if (opt_.writeProfiles) writeProfiles();
     writeJson();
     if (!opt_.quiet) {

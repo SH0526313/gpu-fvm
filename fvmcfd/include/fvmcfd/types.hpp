@@ -162,6 +162,12 @@ struct TurbulenceSettings {
     bool turbulenceOn = true;
 };
 
+struct ProbesSettings {
+    bool enabled = false;
+    std::vector<Vec3> points;
+    std::vector<std::string> fields;
+};
+
 struct ForceSettings {
     bool enabled = false;
     std::vector<std::string> patches;
@@ -220,6 +226,7 @@ struct FoamCase {
     TransportSettings transport;
     TurbulenceSettings turbulence;
     ForceSettings force;
+    ProbesSettings probes;
     FieldData T;            // optional passive/energy scalar T
     double alphaT = 0.0;     // diffusivity from constant/temperatureProperties (alpha)
     // Boussinesq buoyancy: source = -rho0*beta*(T - TRef)*g*V (constant/g: value (gx gy gz))
