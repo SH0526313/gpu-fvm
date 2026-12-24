@@ -121,6 +121,7 @@ int mapUbc(const std::string& raw)
     if (t == "freestreamvelocity") return BCU_FREESTREAM;
     if (t == "inletoutlet") return BCU_INLETOUTLET;
     if (t == "pressureinletoutletvelocity") return BCU_INLETOUTLET;
+    if (t == "pressureinletvelocity") return BCU_PRESSUREINLET;
     if (t == "zerogradient") return BCU_ZEROGRAD;
     if (t == "slip" || t == "symmetry" || t == "symmetryplane") return BCU_SLIP;
     if (t == "empty") return BCU_EMPTY;

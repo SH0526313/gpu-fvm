@@ -99,6 +99,11 @@ __global__ void k_bc_u(GpuGeom G, const int* bcType,
         vf = magU > 1e-12f ? clamp01(0.5f - 0.5f * (upx * nx + upy * ny + upz * nz) / magU) : 0.5f;
     } else if (ty == BCU_INLETOUTLET) {
         vf = phi[f] < 0.0f ? 1.0f : 0.0f;
+    } else if (ty == BCU_PRESSUREINLET) {
+        // pressureInletVelocity: U = n * (phi / |Sf|)  (normal velocity taken from the face flux)
+        const float un = ms > 0.0f ? phi[f] / ms : 0.0f;
+        rx = nx * un; ry = ny * un; rz = nz * un;
+        vf = 1.0f;
     }
 
     vfU[bf] = vf;

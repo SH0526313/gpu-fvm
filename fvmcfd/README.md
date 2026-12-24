@@ -150,6 +150,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **非定常可压扩展（2026-12-24）**：`comp_` 不再限稳态（`haveThermo && haveT`）。瞬态：动量瞬态项乘 ρ（kernel `rho` 参数：`d += rho*V/dt`，rhs 同）；压力方程加显式 `ddt(ρ)` 源 `pSrc = −V·(ρ−ρOld)/dt`（`k_ddt_rho_src` + `k_pressure_assemble` 新可选 `srcCell`）；每步开始快照 `rhoOld_`。验证：bench3d_duct 加 T=1000、R=100（ρ=1）30 步 → CD 0.0917826 vs 不可压基线 0.0917831、Cm 0.0229457 vs 0.0229458 ✓（ρ 微小变化带来 5e-7 差）。回归 3 例 PASS diff 0。
 
+
+**pressureInletVelocity U BC（2026-12-24）**：新增 `BCU_PRESSUREINLET`：`U = n·(φ/|Sf|)`（法向速度取自面通量），vf=1。测：bench3d_duct 改压力驱动（inlet p=1 固定 + U pressureInletVelocity，outlet p=0）→ 30 步 max|U|=1.297、CD=0.11245，流动正常发展 ✓。回归 3 例 PASS diff 0。
+
 ## 3. 命令行
 
 ```
