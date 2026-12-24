@@ -19,6 +19,7 @@ import sys
 CASES = [
     {"name": "cavity_re100_20", "case": "cases/cavity_re100", "steps": 20},
     {"name": "cavity_of_50", "case": "cases/cavity_of", "steps": 50},
+    {"name": "bench3d_duct_30", "case": "cases/bench3d_duct", "steps": 30},
 ]
 KEYS = ["t", "alpha_deg", "CL", "CD", "Cm"]
 
