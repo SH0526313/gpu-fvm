@@ -303,6 +303,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **BiCGStab 重启 bug 修复 + transonic 改用 BiCGStab（2026-12-25）**：`solve_bicgstab` 原来每 8 步（kChunk）重置 rhat/p/v（restart）：对近似对称的 transonic 压力矩阵 16 步就 stall（残差反增）→ 早停给出错误解（p 0.22 vs 0.185）。改成**单次不重启**的 BiCGStab（rhat/p/v 只初始化一次；每 kChunk 步只算真残差 b−Ax 判收敛、不改递归状态）。修后 comp_duct_trans corrector1 24 步 conv=1（1.2e−9），p after solve 0.2011 / 0.1846 与 PCG 完全一致；`pressureCorrector`：`transonic_ ? bicgstab : pcg`；check_transonic 0.0021 < 0.01 ✓；run_all_checks 13 项全 PASS。喷管稳态两例（totalPressure/pressureInletVelocity）仍 NaN——与 linear solver 无关的稳态 SIMPLE 问题。
 
+
+**喷管稳态 transonic 续查（2026-12-25）**：用修好的 BiCGStab 构建跑 `nozzle_trans_fixp`（fixedValue 入口 p=5e4/U=50、出口 p=−2e4、slip 壁、steady SIMPLE、transonic yes）verbose：第 1 步 momentum 就解出 U max 752（初值 50），p 方程 80 步不收敛（final 0.117 conv=0）、p after solve 1.82e5 过冲；把松弛加强到 p 0.1 / U 0.3 后 100 步仍 NaN。→ 稳态可压缩 SIMPLE 对喷管的组合（slip 壁 + 变截面 + 总压/定压入口 + transonic）仍不稳，M≈1 基准未通过。
+
 ## 3. 命令行
 
 ```
