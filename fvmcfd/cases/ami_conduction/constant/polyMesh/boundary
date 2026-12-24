@@ -1,0 +1,57 @@
+FoamFile
+{
+    version 2.0; format ascii; class polyBoundaryMesh; object boundary;
+}
+8
+(
+    inner_wall
+    {
+        type wall;
+        nFaces 8;
+        startFace 68;
+    }
+    amiA
+    {
+        type cyclicAMI;
+        neighbourPatch amiB;
+        nFaces 8;
+        startFace 76;
+    }
+    amiB
+    {
+        type cyclicAMI;
+        neighbourPatch amiA;
+        nFaces 16;
+        startFace 84;
+    }
+    outer_wall
+    {
+        type wall;
+        nFaces 16;
+        startFace 100;
+    }
+    side0
+    {
+        type wall;
+        nFaces 4;
+        startFace 116;
+    }
+    side90
+    {
+        type wall;
+        nFaces 4;
+        startFace 120;
+    }
+    front
+    {
+        type empty;
+        nFaces 48;
+        startFace 124;
+    }
+    back
+    {
+        type empty;
+        nFaces 48;
+        startFace 172;
+    }
+)

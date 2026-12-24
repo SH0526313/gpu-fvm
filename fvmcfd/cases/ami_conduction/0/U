@@ -1,0 +1,15 @@
+FoamFile
+{ version 2.0; format ascii; class volVectorField; object U; }
+dimensions [0 1 -1 0 0 0 0];
+internalField uniform (0 0 0);
+boundaryField
+{
+    inner_wall { type noSlip; }
+    outer_wall { type noSlip; }
+    side0      { type noSlip; }
+    side90     { type noSlip; }
+    amiA       { type cyclicAMI; }
+    amiB       { type cyclicAMI; }
+    front      { type empty; }
+    back       { type empty; }
+}

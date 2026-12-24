@@ -224,6 +224,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **AMI 权重搜索加速（2026-12-24，P2）**：在变换后的 B 面 3D bbox 上建 uniform hash grid（每轴 ncell≈cbrt(nb)），A 面按自己的 bbox 只查格内候选（candMark dedupe），取代 O(na·nb) 全扫。结果逐位不变：coverage [0.9848,0.9989]、entries 32、导热 T [0.1782,0.452,0.7082,0.9125]；回归+check_rotcyc PASS。
 
+
+**AMI 回归算例（2026-12-24）**：`cases/ami_conduction`（双块 8/16 面 cyclicAMI 界面纯导热）、`cases/ami_flow`（径向流穿过 AMI 界面）进仓库；`tools/check_ami.py` 自动跑并断言：导热 θ 向均匀（spread 0.0033）+ 径向 [0.1782,0.452,0.7082,0.9125] 对 rotcyc 参考 <0.05；流场守恒 sumA=0.007632 sumB=−0.007666 sum=−3.46e−5（<1% sumA）。
+
 ## 3. 命令行
 
 ```
