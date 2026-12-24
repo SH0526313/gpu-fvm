@@ -528,7 +528,7 @@ private:
     std::vector<int> probeCell_;
     bool comp_ = false;
     bool transonic_ = false;
-    DBuf<float> phid_;
+    DBuf<float> phid_, phidW_;
     DBuf<float> muEff_, muB_, rAUeff_, rhof_, rhoOld_, pSrc_, pOld_, pWorkSrc_;
     DBuf<float> phiVol_;
     std::ofstream probeFile_;
@@ -1791,7 +1791,7 @@ void Simulation::correctPhiForMesh()
     launch_fill(gP_.p, 0.0f, 3LL * nCells_);
     launch_pressure_assemble(G_, rAU_.p, phiHbyA_.p, pcorrVf_.p, pcorrZero_.p, gP_.p,
                              pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p, nullptr,
-                             nullptr, 0.0f, nullptr, 1.0f, nullptr, 0.0f);
+                             nullptr, 0.0f, nullptr, 1.0f, nullptr, 0.0f, nullptr, nullptr);
     if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, 0.0f);
     launch_fill(pcorr_.p, 0.0f, nCells_);
     LduSolverParams prm;
@@ -2192,6 +2192,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     }
     if (transonic_) {
         if (!phid_.p) phid_.alloc(nFaces_, true);
+        if (!phidW_.p) phidW_.alloc(nFaces_, true);
         launch_transonic_phid(G_, phiHbyA_.p, T_.p, static_cast<float>(fc_.Rgas), phid_.p);
         // phiHbyA_mass - interp(psi*p)*phidByPsi = 0 for a perfect gas
         launch_fill(phiHbyA_.p, 0.0f, nFaces_);
@@ -2208,7 +2209,8 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
                              (comp_ && !steady_) ? pSrc_.p : ((deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_) ? volSrc_.p : nullptr),
                              (comp_ && !steady_) ? T_.p : nullptr, static_cast<float>(fc_.Rgas), pOld_.p,
                              static_cast<float>(dt_), transonic_ ? phid_.p : nullptr,
-                             transonic_ ? static_cast<float>(fc_.pAbs) : 0.0f);
+                             transonic_ ? static_cast<float>(fc_.pAbs) : 0.0f,
+                             transonic_ ? p_.p : nullptr, transonic_ ? phidW_.p : nullptr);
     if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, pRefValue_);
     if (std::getenv("FVMCFD_PMAT_DEBUG") && curStep_ <= 1 && no == 0) {
         std::vector<float> hd(static_cast<size_t>(nCells_)), hr(static_cast<size_t>(nCells_));
@@ -2267,7 +2269,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     }
 
     launch_phi_correct(G_, phiHbyA_.p, comp_ ? rAUeff_.p : rAU_.p, p_.p, vfP_.p, refP_.p, gP_.p, phi_.p);
-    if (transonic_) launch_phi_add_conv(G_, phid_.p, p_.p, vfP_.p, refP_.p, static_cast<float>(fc_.pAbs), phi_.p);
+    if (transonic_) launch_phi_add_conv(G_, phid_.p, p_.p, vfP_.p, refP_.p, static_cast<float>(fc_.pAbs), phi_.p, phidW_.p);
     if (amiOn_) amiConservePhi();
     if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
         launch_phi_divergence(G_, phiHbyA_.p, divTmp_.p);

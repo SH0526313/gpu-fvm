@@ -805,12 +805,35 @@ __global__ void k_update_u(GpuGeom G, const float* Hx, const float* Hy, const fl
     Uz[P] = Hz[P] - rAU[P] * gradP[2 * n + P];
 }
 
+__device__ inline float fvmcfd_van_albada_weight(const GpuGeom& G, int f, const float* pFld,
+                                                 const float* gradP, float F)
+{
+    if (F == 0.0f) return G.w[f];
+    const int o = G.owner[f], nb = G.neighbour[f];
+    const int n = G.nCells;
+    const float gradf = pFld[nb] - pFld[o];
+    const int up = (F > 0.0f) ? o : nb;
+    const float dx = G.Cx[nb] - G.Cx[o], dy = G.Cy[nb] - G.Cy[o], dz = G.Cz[nb] - G.Cz[o];
+    const float gradcf = dx * gradP[0 * n + up] + dy * gradP[1 * n + up] + dz * gradP[2 * n + up];
+    float r;
+    if (fabsf(gradf) < 1e-30f) r = 0.0f;
+    else if (fabsf(gradcf) >= 1000.0f * fabsf(gradf))
+        r = 2.0f * 1000.0f * copysignf(1.0f, gradcf) * copysignf(1.0f, gradf) - 1.0f;
+    else
+        r = 2.0f * (gradcf / gradf) - 1.0f;
+    r = fmaxf(r, 0.0f);
+    const float psi = r * (r + 1.0f) / (r * r + 1.0f);
+    const float upw = (F > 0.0f) ? 1.0f : 0.0f;
+    return psi * G.w[f] + (1.0f - psi) * upw;
+}
+
 __global__ void k_pressure_assemble(GpuGeom G, const float* rAU, const float* phiHbyA,
                                     const float* vfP, const float* refP, const float* gradP,
                                     float* diag, float* upper, float* lower, float* rhs,
                                     float* aface, const float* srcCell,
                                     const float* T, float Rgas, const float* pOld, float dt,
-                                    const float* phid, float pAbs)
+                                    const float* phid, float pAbs,
+                                    const float* pField, float* wlimOut)
 {
     const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (P >= G.nCells) return;
@@ -834,10 +857,16 @@ __global__ void k_pressure_assemble(GpuGeom G, const float* rAU, const float* ph
             dp += a;
             float uup = -a, llo = -a;
             if (phid) {
-                // transonic term fvm::div(phid, p_abs), p_abs = p + pAbs, upwind
+                // transonic term fvm::div(phid, p_abs), p_abs = p + pAbs; face weight from the
+                // vanAlbada limited scheme (OF Gauss vanAlbada) instead of plain upwind
                 const float F = phid[f];
-                if (isOwn) { if (F >= 0.0f) dp += F; else uup += F; rp -= F * pAbs; }
-                else { if (F <= 0.0f) dp += -F; else llo -= F; rp += F * pAbs; }
+                const float wf = (pField && wlimOut) ? fvmcfd_van_albada_weight(G, f, pField, gradP, F) : ((F >= 0.0f) ? 1.0f : 0.0f);
+                if (isOwn) {
+                    dp += F * wf; uup += F * (1.0f - wf); rp -= F * pAbs;
+                    if (wlimOut) wlimOut[f] = wf;
+                } else {
+                    llo += -F * wf; dp += -F * (1.0f - wf); rp += F * pAbs;
+                }
             }
             if (isOwn) {
                 upper[f] = uup;
@@ -1547,11 +1576,12 @@ void launch_pressure_assemble(const GpuGeom& G, const float* rAU, const float* p
                               float* diag, float* upper, float* lower, float* rhs,
                               float* aface, const float* srcCell,
                               const float* T, float Rgas, const float* pOld, float dt,
-                              const float* phid, float pAbs)
+                              const float* phid, float pAbs,
+                              const float* pField, float* wlimOut)
 {
     k_pressure_assemble<<<gridFor(G.nCells), kBlock>>>(G, rAU, phiHbyA, vfP, refP, gradP,
                                                        diag, upper, lower, rhs, aface, srcCell,
-                                                       T, Rgas, pOld, dt, phid, pAbs);
+                                                       T, Rgas, pOld, dt, phid, pAbs, pField, wlimOut);
 }
 
 __global__ void k_transonic_phid(GpuGeom G, const float* phiVolH, const float* T, float Rgas, float* phid)
@@ -1578,13 +1608,15 @@ void launch_transonic_phid(const GpuGeom& G, const float* phiVolH, const float* 
 }
 
 __global__ void k_phi_add_conv(GpuGeom G, const float* phid, const float* p,
-                               const float* vfP, const float* refP, float pAbs, float* phi)
+                               const float* vfP, const float* refP, float pAbs, float* phi,
+                               const float* wlim)
 {
     const long long f = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (f >= G.nFaces) return;
     if (f < G.nIntFaces) {
         const float F = phid[f];
-        const float pu = ((F >= 0.0f) ? p[G.owner[f]] : p[G.neighbour[f]]) + pAbs;
+        const float wf = wlim ? wlim[f] : ((F >= 0.0f) ? 1.0f : 0.0f);
+        const float pu = wf * p[G.owner[f]] + (1.0f - wf) * p[G.neighbour[f]] + pAbs;
         phi[f] += F * pu;
     } else {
         const int bf = (int)(f - G.nIntFaces);
@@ -1595,9 +1627,10 @@ __global__ void k_phi_add_conv(GpuGeom G, const float* phid, const float* p,
 }
 
 void launch_phi_add_conv(const GpuGeom& G, const float* phid, const float* p,
-                         const float* vfP, const float* refP, float pAbs, float* phi)
+                         const float* vfP, const float* refP, float pAbs, float* phi,
+                         const float* wlim)
 {
-    k_phi_add_conv<<<gridFor(G.nFaces), kBlock>>>(G, phid, p, vfP, refP, pAbs, phi);
+    k_phi_add_conv<<<gridFor(G.nFaces), kBlock>>>(G, phid, p, vfP, refP, pAbs, phi, wlim);
 }
 
 __global__ void k_mesh_velocity_disp(GpuGeom G, const float* cfOldX, const float* cfOldY, const float* cfOldZ,

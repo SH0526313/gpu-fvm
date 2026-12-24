@@ -345,6 +345,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **M≈1 基准（2026-12-25）**：OF-12 强喷管参照（of12_nozzle_hot，U 入口 50、p abs 150000/80000、dt=1e−3、div(phid,p) vanAlbada）：400 步稳定，约 step50 定型；**max|U|=606.73、max Mach=1.9187**，p_gauge∈[−76862, 48304]，rho∈[0.2314, 1.483]，声速线 x≈1.56，max Mach 在 x≈2.79,y≈0.11。fvmcfd 同一 BC（dt=2e−4）：t=0.02 Umax 456.7 M1.44 → t=0.06 513.5 M1.62 → t=0.2 516.9 M1.635、p_gauge [−89947, 35681] 收敛（dt=1e−3 仍 NaN → 声学 CFL 限制）。差异归因：我们的 transonic `div(phid,p)` 用一阶 upwind，OF 参照用 vanAlbada（更小耗散→更高马赫）。新增 `cases/nozzle_hot` + check_transonic 第 3 项（300 步 finite & 1.3<M<1.8）；全套 13+3 项 check PASS。
 
+
+**transonic 压力对流改 vanAlbada 限制器（2026-12-25）**：按 OF `Gauss vanAlbada`（`LimitedScheme.T.C` 的 `r = 2·(d·gradc)/gradf − 1`，ψ = r(r+1)/(r²+1)，权重 wf = ψ·w_lin + (1−ψ)·upwind）实现 `fvmcfd_van_albada_weight`，用于 `k_pressure_assemble` 的 `div(phid,p)` 项（矩阵权重）与 `k_phi_add_conv`（通量更新），`phidW_` 存权重。结果：nozzle_hot 300 步 max_M **1.62 → 1.884**（OF-12 vanAlbada 参照 1.92）；nozzle_gentle 100 步 23.698（OF 23.70）；`check_transonic` comp_duct 0.000492；全套 check PASS（hot 阈值改 1.85–1.98）。
+
 ## 3. 命令行
 
 ```
