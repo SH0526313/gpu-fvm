@@ -203,6 +203,8 @@ void launch_porous_source_box(const GpuGeom& G, const float* spec, int nSrc, flo
                              const float* Ux, const float* Uy, const float* Uz, float* diag);
 // Per-fan axial-velocity projection over the selected cells, summed on the device
 // (double accumulation in fanCells order). One double per fan is copied back.
+void launch_fan_rho_avg(const int* fanOff, const int* fanIdx, const double* fanVol,
+                           const float* rho, int nFan, double* out);
 void launch_fan_projection(const int* fanOff, const int* fanIdx, const double* fanVol,
                            const float* Ux, const float* Uy, const float* Uz,
                            const double* axes, int nFan, double* out);

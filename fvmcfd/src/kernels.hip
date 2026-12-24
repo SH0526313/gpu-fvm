@@ -1599,6 +1599,36 @@ __global__ void k_fan_projection(const int* fanOff, const int* fanIdx, const dou
     if (threadIdx.x == 0) out[k] = sm[0];
 }
 
+__global__ void k_fan_rho_avg(const int* fanOff, const int* fanIdx, const double* fanVol,
+                              const float* rho, int nFan, double* out)
+{
+    const int k = (int)blockIdx.x;
+    if (k >= nFan) return;
+    double sum = 0.0;
+    for (int t = fanOff[k] + (int)threadIdx.x; t < fanOff[k + 1]; t += (int)blockDim.x) {
+        sum += static_cast<double>(rho[fanIdx[t]]) * fanVol[t];
+    }
+    __shared__ double sm[256];
+    sm[threadIdx.x] = sum;
+    __syncthreads();
+    for (int s = 128; s > 0; s >>= 1) {
+        if ((int)threadIdx.x < s) sm[threadIdx.x] += sm[threadIdx.x + s];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        double vv = 0.0;
+        for (int t = fanOff[k]; t < fanOff[k + 1]; ++t) vv += fanVol[t];
+        out[k] = vv > 0.0 ? sm[0] / vv : 0.0;
+    }
+}
+
+void launch_fan_rho_avg(const int* fanOff, const int* fanIdx, const double* fanVol,
+                        const float* rho, int nFan, double* out)
+{
+    if (nFan <= 0) return;
+    k_fan_rho_avg<<<nFan, 256>>>(fanOff, fanIdx, fanVol, rho, nFan, out);
+}
+
 void launch_fan_projection(const int* fanOff, const int* fanIdx, const double* fanVol,
                            const float* Ux, const float* Uy, const float* Uz,
                            const double* axes, int nFan, double* out)

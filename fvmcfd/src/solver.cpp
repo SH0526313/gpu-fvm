@@ -510,6 +510,7 @@ private:
     DBuf<float> fanSpecD_;
     DBuf<int> fanOffD_, fanIdxD_;           // CSR of fan -> selected cells
     DBuf<double> fanVolD_, fanAxesD_, fanUnD_;
+    DBuf<double> fanRhoD_;
     std::vector<int> srcSel_, porSel_, fanSel_;
     DBuf<int> srcSelD_, porSelD_, fanSelD_;
 
@@ -864,6 +865,7 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
                 fanOffD_.up(fanOff); fanIdxD_.up(fanIdx);
                 fanVolD_.up(fanVol); fanAxesD_.up(fanAxes);
                 fanUnD_.alloc(fan_.size(), false);
+                fanRhoD_.alloc(fan_.size(), false);
             }
         }
         if (!porSpec_.empty()) { porSpecD_.up(porSpec_); porSelD_.up(porSel_); }
@@ -1384,13 +1386,19 @@ void Simulation::momentumSolve(bool finalOuter)
                               fanAxesD_.p, nFan, fanUnD_.p);
         std::vector<double> hUn(static_cast<size_t>(nFan));
         fanUnD_.dl(hUn.data());
+        std::vector<double> hRho(static_cast<size_t>(nFan), rho_);
+        if (comp_) {
+            launch_fan_rho_avg(fanOffD_.p, fanIdxD_.p, fanVolD_.p, rhoThermo_.p, nFan, fanRhoD_.p);
+            fanRhoD_.dl(hRho.data());
+        }
         for (int k = 0; k < nFan; ++k) {
             const FanSourceSettings& fs = fan_[k];
             const double Vb = fanVbox_[k];
             const double Un = (Vb > 0.0) ? (hUn[k] / Vb) : 0.0;
             const double Q = fs.area * Un;
+            const double rhoF = comp_ ? hRho[k] : rho_;
             const double dp = fs.isJump
-                ? -(static_cast<double>(rho_ * nu_) * fs.d + 0.5 * rho_ * fs.f * std::fabs(Un)) * Un
+                ? -(rhoF * nu_ * fs.d + 0.5 * rhoF * fs.f * std::fabs(Un)) * Un
                 : (fs.dp0 + fs.dp1 * Q + fs.dp2 * Q * Q);
             const double fd = (Vb > 0.0) ? dp * fs.area / Vb : 0.0;
             float* q = &fanSpec_[9 * k];

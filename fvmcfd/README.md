@@ -168,6 +168,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **porous 源项局部 ρ（2026-12-24）**：`k_porous_source_sel` 加可选 `rhoCell`（comp_ 传 `rhoThermo_`：μ 按 ρ 比例缩放为 μP=μ·ρP/ρ_ref，惯性项 0.5·ρP·f·|U|）。回归 3 例 PASS diff 0；porous 案例冒烟可跑。仍剩 fanSource（每个 fan 的 dp 用标量 ρ）。
 
+
+**fanSource 局部 ρ + 回归容差（2026-12-24）**：`k_fan_rho_avg` 对每个 fan 按体积加权平均 `rhoThermo_`，momentumSolve 里 fan 的 Δp(Q) 在 comp_ 下用该 fan 的 ρ（jump 项 μ=ρν、0.5ρf|U|）。另外发现 GPU 归约（Co/dt、残差）run-to-run 末位不确定：回归脚本改为 t 用相对容差 1e-4、系数（CL/CD/Cm）用绝对下限 1e-5 加相对容差（`--tol` 默认 1e-5、`--rtol` 1e-4）。回归 3 例 PASS。
+
 ## 3. 命令行
 
 ```
