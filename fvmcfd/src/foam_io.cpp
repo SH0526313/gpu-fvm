@@ -1434,6 +1434,14 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
             if (const DictNode* v = find_exact(n.sub, "boxMax")) s.boxMax = node_vec3(*v, ctx);
             if (const DictNode* v = find_exact(n.sub, "force")) s.force = node_vec3(*v, ctx);
             if (s.type == "momentumSource") c.sources.push_back(s);
+            if (s.type == "porousSource") {
+                PorousSourceSettings ps; ps.name = n.key;
+                if (const DictNode* v = find_exact(n.sub, "boxMin")) ps.boxMin = node_vec3(*v, ctx);
+                if (const DictNode* v = find_exact(n.sub, "boxMax")) ps.boxMax = node_vec3(*v, ctx);
+                if (const DictNode* v = find_exact(n.sub, "d")) ps.d = node_scalar(*v, ctx);
+                if (const DictNode* v = find_exact(n.sub, "f")) ps.f = node_scalar(*v, ctx);
+                c.porous.push_back(ps);
+            }
         }
     }
 

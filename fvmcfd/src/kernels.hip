@@ -1409,4 +1409,28 @@ void launch_momentum_source_box(const GpuGeom& G, const float* spec, int nSrc, f
     k_momentum_source_box<<<gridFor(G.nCells), kBlock>>>(G, spec, nSrc, rhsX, rhsY, rhsZ);
 }
 
+
+__global__ void k_porous_source_box(GpuGeom G, const float* spec, int nSrc, float mu, float rho,
+                                    const float* Ux, const float* Uy, const float* Uz, float* diag)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    const float cx = G.Cx[P], cy = G.Cy[P], cz = G.Cz[P];
+    const float um = sqrtf(Ux[P] * Ux[P] + Uy[P] * Uy[P] + Uz[P] * Uz[P]);
+    for (int s = 0; s < nSrc; ++s) {
+        const float* q = spec + 8 * s;
+        if (cx >= q[0] && cx <= q[3] && cy >= q[1] && cy <= q[4] && cz >= q[2] && cz <= q[5]) {
+            const float c = (mu * q[6] + 0.5f * rho * q[7] * um) * G.V[P];
+            diag[P] += c;
+        }
+    }
+}
+
+void launch_porous_source_box(const GpuGeom& G, const float* spec, int nSrc, float mu, float rho,
+                              const float* Ux, const float* Uy, const float* Uz, float* diag)
+{
+    if (nSrc <= 0) return;
+    k_porous_source_box<<<gridFor(G.nCells), kBlock>>>(G, spec, nSrc, mu, rho, Ux, Uy, Uz, diag);
+}
+
 }  // namespace fvmcfd

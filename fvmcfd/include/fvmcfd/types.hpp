@@ -175,6 +175,14 @@ struct MomentumSourceSettings {
     Vec3 force{0.0, 0.0, 0.0};   // total force [N] on the selected cells (density = force / V_selected)
 };
 
+struct PorousSourceSettings {
+    std::string name;
+    Vec3 boxMin{0.0, 0.0, 0.0};
+    Vec3 boxMax{0.0, 0.0, 0.0};
+    double d = 0.0;   // Darcy coefficient [1/m^2]
+    double f = 0.0;   // Forchheimer coefficient [1/m]
+};
+
 struct FoamCase {
     std::string caseDir;
     std::string timeName = "0";
@@ -188,6 +196,7 @@ struct FoamCase {
     TurbulenceSettings turbulence;
     ForceSettings force;
     std::vector<MomentumSourceSettings> sources;
+    std::vector<PorousSourceSettings> porous;
 };
 
 }  // namespace fvmcfd

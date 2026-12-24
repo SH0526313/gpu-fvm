@@ -62,7 +62,19 @@ momentumSource1
 }
 ```
 按 cell centre 落在 box 内选域（不用 cellZones）。测试：稳态 cavity 中央 0.4–0.6 盒加 (0,0.5,0) N → Umax 0.888→25.3，残差收敛（res_p 6e-6、res_U 0.0457 平台）。
-待做：porous media（Darcy-Forchheimer）、fan 曲线 Δp(Q)、porous jump、cellZone 选区。
+**porousSource 已加（同 fvOptions 最小子集）**：
+```
+porous1
+{
+    type    porousSource;
+    boxMin  (x0 y0 z0);
+    boxMax  (x1 y1 z1);
+    d       5000;   // Darcy [1/m^2]
+    f       0;      // Forchheimer [1/m]（0.5*rho*f*|U|）
+}
+```
+动量对角加隐式汇 S = (mu*d + 0.5*rho*f*|U|)*V（mu = rho*nu）。测试：稳态 cavity 中央盒 d=5000 → residualControl 在第 28 步达标（无源 34 步），Umax 0.888→0.874、mean 0.152→0.142。
+待做：fan 曲线 Δp(Q)、porous jump、cellZone 选区。
 
 ## 3. 命令行
 

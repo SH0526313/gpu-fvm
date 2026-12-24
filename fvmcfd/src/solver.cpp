@@ -456,6 +456,9 @@ private:
     std::vector<MomentumSourceSettings> sources_;
     std::vector<float> srcSpec_;
     DBuf<float> srcSpecD_;
+    std::vector<PorousSourceSettings> porous_;
+    std::vector<float> porSpec_;
+    DBuf<float> porSpecD_;
 
     GpuGeom G_;
     LduMatrixView momView_{}, pView_{}, scView_{};
@@ -707,6 +710,14 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
         srcSpec_.insert(srcSpec_.end(), d, d + 9);
     }
     if (!srcSpec_.empty()) srcSpecD_.up(srcSpec_);
+    porous_ = fc.porous;
+    for (const auto& ps : porous_) {
+        const float d[8] = {static_cast<float>(ps.boxMin.x), static_cast<float>(ps.boxMin.y), static_cast<float>(ps.boxMin.z),
+                            static_cast<float>(ps.boxMax.x), static_cast<float>(ps.boxMax.y), static_cast<float>(ps.boxMax.z),
+                            static_cast<float>(ps.d), static_cast<float>(ps.f)};
+        porSpec_.insert(porSpec_.end(), d, d + 8);
+    }
+    if (!porSpec_.empty()) porSpecD_.up(porSpec_);
     if (opt.uInf >= 0.0) force_.magUInf = opt.uInf;
 
     // motion
@@ -1160,6 +1171,8 @@ void Simulation::momentumSolve(bool finalOuter)
     launch_make_solve_rhs(G_, mRhsX_.p, mRhsY_.p, mRhsZ_.p, gP_.p, srhsX_.p, srhsY_.p, srhsZ_.p);
     if (!srcSpec_.empty())
         launch_momentum_source_box(G_, srcSpecD_.p, static_cast<int>(srcSpec_.size() / 9), srhsX_.p, srhsY_.p, srhsZ_.p);
+    if (!porSpec_.empty())
+        launch_porous_source_box(G_, porSpecD_.p, static_cast<int>(porSpec_.size() / 8), static_cast<float>(rho_ * nu_), static_cast<float>(rho_), Ux_.p, Uy_.p, Uz_.p, mDiag_.p);
     LduSolverParams prm;
     prm.maxIter = opt_.maxIterU;
     prm.tolerance = opt_.absTol;
