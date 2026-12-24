@@ -108,6 +108,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 测试：周期通道（bottom T=0、top T=1，α=1e-5，均匀 x 流）→ 3000 步 T= [0.0625,0.1875,…,0.9375]（线性），x 向变化 1e-6；无流纯导热同解。
 注意：这是被动标量/常 α 的能量方程，还不是可压 thermo（无状态方程、无压力功、无变 ρ）。
 
+
+**回归测试（2026-12-24）**：`python tools/regression.py --exe build\fvmcfd.exe` —— 跑 2 个参考案例（cavity_re100 20 步、cavity_of 50 步），把 JSON 的 t/alpha_deg/CL/CD/Cm 系列与 `tests/baselines/*.json` 对比（默认 tol 1e-9，逐元素 max abs diff）。`--update` 用当前 exe 重写基线。
+
 ## 3. 命令行
 
 ```
