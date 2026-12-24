@@ -159,6 +159,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **comp-review 审码修复（2026-12-24）**：按只读审码修了——P0 rho 更新移进 outer loop（refreshBcs 之前，ddt(ρ) 不再恒 0）、P0 restart 已加载 phi 文件时不再重复乘 rhof；P1 comp_ 下 T/k/omega 标量方程改用体积通量 phiVol=phi/rhof（Courant 同用 phiVol）、瞬态关 ddtCorr、correctPhiForMesh 末尾乘回 rhof、pressureInletVelocity 用 phi/(|Sf|·rhof)。验：comp_test 稳态 20k 仍 = [0.0625,0.1563,0.2188,0.2501]；comp_duct 30 步 CD 0.091872；pw_test CD 0.11236；回归 3 例 PASS diff 0。未修：压力方程缺隐式 psi*ddt(p) 项；force/porous/fan/buoyancy/totalPressure 仍用常数 rho；SST divU 仍用质量通量；phi 文件量纲写死。
 
+
+**隐式 psi·ddt(p) 与 P2 清理（2026-12-24）**：comp_ 瞬态压力方程加隐式 `ψ·V/dt` 项（diag += ψV/dt，rhs += ψV/dt·pOld），原显式源改为剩余项 `−V·[(ρ−ρOld) − ψ·(p−pOld)]/dt`（`k_ddt_rho_src`）；SST 的 `divU` 在 comp_ 下除以 ρ（`launch_divu_abs` 加可选 rho）；comp_ 下 phi 文件量纲写 `[1 0 -1 0 0 0 0]`。测：comp_duct 30 步 CD 0.091835，回归 3 例 PASS diff 0。仍剩：force/porous/fan/buoyancy/totalPressure 用常数 rho。
+
 ## 3. 命令行
 
 ```

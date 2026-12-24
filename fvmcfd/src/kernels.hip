@@ -627,7 +627,8 @@ __global__ void k_update_u(GpuGeom G, const float* Hx, const float* Hy, const fl
 __global__ void k_pressure_assemble(GpuGeom G, const float* rAU, const float* phiHbyA,
                                     const float* vfP, const float* refP, const float* gradP,
                                     float* diag, float* upper, float* lower, float* rhs,
-                                    float* aface, const float* srcCell)
+                                    float* aface, const float* srcCell,
+                                    const float* T, float Rgas, const float* pOld, float dt)
 {
     const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (P >= G.nCells) return;
@@ -661,6 +662,12 @@ __global__ void k_pressure_assemble(GpuGeom G, const float* rAU, const float* ph
         }
     }
     if (srcCell) rp += srcCell[P];
+    if (T) {
+        const float psi = 1.0f / (Rgas * fmaxf(T[P], 1e-6f));
+        const float a = psi * G.V[P] / dt;
+        dp += a;
+        rp += a * pOld[P];
+    }
     diag[P] = dp;
     rhs[P] = rp;
 }
@@ -925,7 +932,7 @@ __global__ void k_nut_final(GpuGeom G, const float* k, const float* omega, const
 }
 
 // div(U) from the ABSOLUTE flux phi + phiG (OpenFOAM: fvc::div(fvc::absolute(phi, U))).
-__global__ void k_divu_abs(GpuGeom G, const float* phi, const float* phiG, float* divU)
+__global__ void k_divu_abs(GpuGeom G, const float* phi, const float* phiG, float* divU, const float* rho)
 {
     const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (P >= G.nCells) return;
@@ -935,7 +942,7 @@ __global__ void k_divu_abs(GpuGeom G, const float* phi, const float* phiG, float
         if (f < G.nIntFaces) d += (G.owner[f] == (int)P ? 1.0f : -1.0f) * (phi[f] + phiG[f]);
         else d += phi[f] + phiG[f];
     }
-    divU[P] = d / fmaxf(G.V[P], 1e-30f);
+    divU[P] = d / (fmaxf(G.V[P], 1e-30f) * (rho ? fmaxf(rho[P], 1e-30f) : 1.0f));
 }
 
 // OpenFOAM CoNum: 0.5 * dt * max_cell( sum_faces |phi_f| / V ). One block, grid-stride.
@@ -1315,10 +1322,12 @@ void launch_update_u(const GpuGeom& G, const float* Hx, const float* Hy, const f
 void launch_pressure_assemble(const GpuGeom& G, const float* rAU, const float* phiHbyA,
                               const float* vfP, const float* refP, const float* gradP,
                               float* diag, float* upper, float* lower, float* rhs,
-                              float* aface, const float* srcCell)
+                              float* aface, const float* srcCell,
+                              const float* T, float Rgas, const float* pOld, float dt)
 {
     k_pressure_assemble<<<gridFor(G.nCells), kBlock>>>(G, rAU, phiHbyA, vfP, refP, gradP,
-                                                       diag, upper, lower, rhs, aface, srcCell);
+                                                       diag, upper, lower, rhs, aface, srcCell,
+                                                       T, Rgas, pOld, dt);
 }
 
 void launch_pin_pressure(float* diag, float* rhs, int refCell, float refValue)
@@ -1406,9 +1415,9 @@ void launch_nut_final(const GpuGeom& G, const float* k, const float* omega, cons
     k_nut_final<<<gridFor(G.nCells), kBlock>>>(G, k, omega, f23, sqrtS2, a1, b1, nut);
 }
 
-void launch_divu_abs(const GpuGeom& G, const float* phi, const float* phiG, float* divU)
+void launch_divu_abs(const GpuGeom& G, const float* phi, const float* phiG, float* divU, const float* rho)
 {
-    k_divu_abs<<<gridFor(G.nCells), kBlock>>>(G, phi, phiG, divU);
+    k_divu_abs<<<gridFor(G.nCells), kBlock>>>(G, phi, phiG, divU, rho);
 }
 
 void launch_courant_max(const GpuGeom& G, const float* phi, float dt, float* out)
@@ -1646,11 +1655,14 @@ void launch_mul_arr(long long n, const float* a, const float* b, float* out)
     k_mul_arr<<<gridFor(n), kBlock>>>(n, a, b, out);
 }
 
-__global__ void k_ddt_rho_src(GpuGeom G, const float* rho, const float* rhoOld, float dt, float* out)
+__global__ void k_ddt_rho_src(GpuGeom G, const float* p, const float* pOld, const float* rho, const float* rhoOld,
+                              const float* T, float Rgas, float dt, float* out)
 {
     const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (P >= G.nCells) return;
-    out[P] = -G.V[P] * (rho[P] - rhoOld[P]) / dt;
+    // explicit part of ddt(rho): ddt(rho) - psi*ddt(p) = (rho-rhoOld - psi*(p-pOld))/dt
+    const float psi = 1.0f / (Rgas * fmaxf(T[P], 1e-6f));
+    out[P] = -G.V[P] * ((rho[P] - rhoOld[P]) - psi * (p[P] - pOld[P])) / dt;
 }
 
 __global__ void k_pressure_work(GpuGeom G, const float* p, const float* pOld, float dt, int steady,
@@ -1672,9 +1684,10 @@ void launch_pressure_work(const GpuGeom& G, const float* p, const float* pOld, f
     k_pressure_work<<<gridFor(G.nCells), kBlock>>>(G, p, pOld, dt, steady, gradP, Ux, Uy, Uz, rho, cp, src);
 }
 
-void launch_ddt_rho_src(const GpuGeom& G, const float* rho, const float* rhoOld, float dt, float* out)
+void launch_ddt_rho_src(const GpuGeom& G, const float* p, const float* pOld, const float* rho, const float* rhoOld,
+                        const float* T, float Rgas, float dt, float* out)
 {
-    k_ddt_rho_src<<<gridFor(G.nCells), kBlock>>>(G, rho, rhoOld, dt, out);
+    k_ddt_rho_src<<<gridFor(G.nCells), kBlock>>>(G, p, pOld, rho, rhoOld, T, Rgas, dt, out);
 }
 
 __global__ void k_div_arr(long long n, const float* a, const float* b, float* out)

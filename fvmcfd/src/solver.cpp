@@ -1270,7 +1270,8 @@ void Simulation::correctPhiForMesh()
     launch_fill(rAU_.p, 1.0f, nCells_);
     launch_fill(gP_.p, 0.0f, 3LL * nCells_);
     launch_pressure_assemble(G_, rAU_.p, phiHbyA_.p, pcorrVf_.p, pcorrZero_.p, gP_.p,
-                             pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p, nullptr);
+                             pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p, nullptr,
+                             nullptr, 0.0f, nullptr, 1.0f);
     if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, 0.0f);
     launch_fill(pcorr_.p, 0.0f, nCells_);
     LduSolverParams prm;
@@ -1427,7 +1428,9 @@ void Simulation::momentumSolve(bool finalOuter)
 void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
 {
     G_ = buildGeomView();
-    if (comp_ && !steady_) launch_ddt_rho_src(G_, rhoThermo_.p, rhoOld_.p, static_cast<float>(dt_), pSrc_.p);
+    if (comp_ && !steady_)
+        launch_ddt_rho_src(G_, p_.p, pOld_.p, rhoThermo_.p, rhoOld_.p, T_.p, static_cast<float>(fc_.Rgas),
+                           static_cast<float>(dt_), pSrc_.p);
     // refresh BCs and pressure gradient for the current U
     launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
                 Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
@@ -1456,7 +1459,9 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     for (int no = 0; no <= nNonOrthe_; ++no) {
     launch_pressure_assemble(G_, comp_ ? rAUeff_.p : rAU_.p, phiHbyA_.p, vfP_.p, refP_.p, gP_.p,
                              pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p,
-                             (comp_ && !steady_) ? pSrc_.p : nullptr);
+                             (comp_ && !steady_) ? pSrc_.p : nullptr,
+                             (comp_ && !steady_) ? T_.p : nullptr, static_cast<float>(fc_.Rgas), pOld_.p,
+                             static_cast<float>(dt_));
     if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, pRefValue_);
 
     LduSolverParams prm;
@@ -1538,7 +1543,7 @@ void Simulation::turbulenceCorrect(bool finalOuter)
         launch_grad_scalar(G_, om_.p, omb_.p, gOm_.p);
 
         // 2. evaluate SST (uses lagged nut), then sources for omega
-        launch_divu_abs(G_, phi_.p, phiG_.p, divU_.p);
+        launch_divu_abs(G_, phi_.p, phiG_.p, divU_.p, comp_ ? rhoThermo_.p : nullptr);
         launch_sst_eval(G_, k_.p, om_.p, nut_.p, gU_.p, gK_.p, gOm_.p, static_cast<float>(nu_),
                         nut2_.p, pk_.p, gamma_.p, beta_.p, alphaK_.p, alphaOmega_.p,
                         pom_.p, bso_.p, bo_.p, crossDiff_.p, gbyNu_.p, f23_.p, sqrtS2_.p);
@@ -2015,8 +2020,9 @@ void Simulation::writeFields(const std::string& dir, double time)
         phi_.dl(ph.data());
         std::ofstream f(out / "phi");
         f << "FoamFile\n{\n    format ascii;\n    class surfaceScalarField;\n    location \"" << tbuf
-          << "\";\n    object phi;\n}\n\ndimensions [0 3 -1 0 0 0 0];\ninternalField nonuniform List<scalar> "
-          << nInt_ << "\n(\n";
+          << "\";\n    object phi;\n}\n\ndimensions "
+          << (comp_ ? "[1 0 -1 0 0 0 0]" : "[0 3 -1 0 0 0 0]")
+          << ";\ninternalField nonuniform List<scalar> " << nInt_ << "\n(\n";
         for (int i = 0; i < nInt_; ++i) f << ph[i] << '\n';
         f << ");\nboundaryField\n{\n";
         for (const auto& P : fc_.mesh.patches) {

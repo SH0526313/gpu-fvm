@@ -164,7 +164,8 @@ void launch_update_u(const GpuGeom& G, const float* Hx, const float* Hy, const f
 void launch_pressure_assemble(const GpuGeom& G, const float* rAU, const float* phiHbyA,
                               const float* vfP, const float* refP, const float* gradP,
                               float* diag, float* upper, float* lower, float* rhs,
-                              float* aface, const float* srcCell);
+                              float* aface, const float* srcCell,
+                              const float* T, float Rgas, const float* pOld, float dt);
 void launch_pin_pressure(float* diag, float* rhs, int refCell, float refValue);
 
 // --- scalar transport & turbulence -------------------------------------------
@@ -211,7 +212,8 @@ void launch_mul_arr(long long n, const float* a, const float* b, float* out);
 void launch_pressure_work(const GpuGeom& G, const float* p, const float* pOld, float dt, int steady,
                           const float* gradP, const float* Ux, const float* Uy, const float* Uz,
                           const float* rho, float cp, float* src);
-void launch_ddt_rho_src(const GpuGeom& G, const float* rho, const float* rhoOld, float dt, float* out);
+void launch_ddt_rho_src(const GpuGeom& G, const float* p, const float* pOld, const float* rho, const float* rhoOld,
+                        const float* T, float Rgas, float dt, float* out);
 void launch_mu_b(const GpuGeom& G, const float* rho, const float* nutB, float nu, float* out);
 void launch_buoyancy_source(const GpuGeom& G, const float* T, float TRef, float beta,
                               float gx, float gy, float gz, float rho0,
@@ -225,7 +227,7 @@ void launch_k_sources(const GpuGeom& G, const float* k, const float* omega, cons
                       const float* nutOld, const float* divU, float* srcK, float* sinkK);
 void launch_nut_final(const GpuGeom& G, const float* k, const float* omega, const float* f23,
                       const float* sqrtS2, float a1, float b1, float* nut);
-void launch_divu_abs(const GpuGeom& G, const float* phi, const float* phiG, float* divU);
+void launch_divu_abs(const GpuGeom& G, const float* phi, const float* phiG, float* divU, const float* rho);
 void launch_courant_max(const GpuGeom& G, const float* phi, float dt, float* out);
 void launch_nu_plus_nut(const float* alpha, const float* nut, float nu, float* out, long long n);
 void launch_add_const(const float* a, float c, float* out, long long n);
