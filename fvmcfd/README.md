@@ -230,6 +230,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **transonic 稳态补充验证（2026-12-24）**：把 comp_duct 改成 `ddtSchemes steadyState`（SIMPLE）跑 50 次迭代：base CD=0.08805 / transonic CD=0.08793；p base[0.00408,0.2108] vs trans[−0.00928,0.1874]（maxabs 0.0234）；T 差 0.097/1000。两版都稳定有限；仍缺真正的跨音速（M≈1）基准。
 
+
+**均匀仿射变形网格（2026-12-24，dynamicMesh 初版）**：`dynamicMeshDict` 新增 `deformation { amplitude <A>; omega <w>; direction (dx dy dz); }`——每步把 base points 按 `x' = x + A·sin(ωt)·(x·d̂)·d̂` 变形，host 侧重算 MeshGeom（face/cell centre、Sf、k、magSf、delta、w、V、wallDist）并上传（同步 `mg_`）；新 kernel `k_mesh_velocity_disp`（`ug=(Cf_new−Cf_old)/dt`，`phiG=ug·Sf_new`，边界 ug 同步）；run loop 的 deform 分支（每步 correctPhi），t₀ 变形 + `cfPre` 初始化。验：cavity_re100+deformation 20 步跑通；amp=0 与 amp=1e-9 结果完全一致、与基准差 0.00175（来自 correctPhi 每步）；amp=0.002 / 0.02 finite（p [−0.71,1.23] / [0.005,2.37]）；regression + check_rotcyc + check_ami 全 PASS。**限制**：仅仿射拉伸（非 displacementLaplacian 等完整 motionSolver）；phiG 用新 Sf 未做 mid-point；未与 OpenFOAM 结果对照。
+
 ## 3. 命令行
 
 ```

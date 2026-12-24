@@ -1882,6 +1882,16 @@ void read_motion_settings(FoamCase& c, const std::string& constant_dir)
             return;
         }
     }
+    for (const DictNode& n : d) {
+        if (n.isDict && n.key == "deformation") {
+            c.motion.enabled = true;
+            c.motion.deformation = true;
+            if (const DictNode* a = find_exact(n.sub, "amplitude")) c.motion.deformAmp = node_scalar(*a, path);
+            if (const DictNode* o = find_exact(n.sub, "omega")) c.motion.deformOmega = node_scalar(*o, path);
+            if (const DictNode* dd = find_exact(n.sub, "direction")) c.motion.deformDir = node_vec3(*dd, path);
+            return;
+        }
+    }
     const Dict* ms = nullptr;
     if (declares_rotating(d)) {
         ms = &d;

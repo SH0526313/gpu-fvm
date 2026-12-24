@@ -118,6 +118,11 @@ struct MotionSettings {
     std::vector<std::pair<double, double>> omegaTable;  // (time, omega rad/s)
     bool hasConstantOmega = false;
     double constantOmega = 0.0;
+    // uniform affine deformation: x' = x + amplitude*sin(omega*t)*dot(x, dir)*dir
+    bool deformation = false;
+    double deformAmp = 0.0;
+    double deformOmega = 0.0;
+    Vec3 deformDir{1.0, 0.0, 0.0};
 };
 
 struct SchemeSettings {

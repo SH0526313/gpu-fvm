@@ -1567,6 +1567,28 @@ void launch_phi_add_conv(const GpuGeom& G, const float* phid, const float* p,
     k_phi_add_conv<<<gridFor(G.nFaces), kBlock>>>(G, phid, p, vfP, refP, pAbs, phi);
 }
 
+__global__ void k_mesh_velocity_disp(GpuGeom G, const float* cfOldX, const float* cfOldY, const float* cfOldZ,
+                                     float dt, float* phiG, float* ugx, float* ugy, float* ugz)
+{
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= G.nFaces) return;
+    const float invdt = 1.0f / dt;
+    const float ux = (G.Cfx[i] - cfOldX[i]) * invdt;
+    const float uy = (G.Cfy[i] - cfOldY[i]) * invdt;
+    const float uz = (G.Cfz[i] - cfOldZ[i]) * invdt;
+    phiG[i] = ux * G.Sfx[i] + uy * G.Sfy[i] + uz * G.Sfz[i];
+    if (i >= G.nIntFaces) {
+        const int bf = (int)(i - G.nIntFaces);
+        ugx[bf] = ux; ugy[bf] = uy; ugz[bf] = uz;
+    }
+}
+
+void launch_mesh_velocity_disp(const GpuGeom& G, const float* cfOldX, const float* cfOldY, const float* cfOldZ,
+                               float dt, float* phiG, float* ugx, float* ugy, float* ugz)
+{
+    k_mesh_velocity_disp<<<gridFor(G.nFaces), kBlock>>>(G, cfOldX, cfOldY, cfOldZ, dt, phiG, ugx, ugy, ugz);
+}
+
 void launch_pin_pressure(float* diag, float* rhs, int refCell, float refValue)
 {
     k_pin_pressure<<<1, 1>>>(diag, rhs, refCell, refValue);

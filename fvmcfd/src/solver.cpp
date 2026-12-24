@@ -492,6 +492,12 @@ private:
     bool haveT_ = false;
     bool translationalMotion_ = false;
     double transVel_[3] = {0.0, 0.0, 0.0};
+    bool deformMotion_ = false;
+    double deformAmp_ = 0.0, deformOmega_ = 0.0;
+    Vec3 deformDir_{1.0, 0.0, 0.0};
+    PolyMesh deformMesh_;
+    std::vector<Vec3> deformBasePoints_;
+    DBuf<float> cfPreX_, cfPreY_, cfPreZ_;
     DBuf<float> inP_, inK_, inOm_;
     DBuf<float> p_, pb_, vfP_, refP_;
     DBuf<float> k_, ko_, ko2_, kb_, vfK_, refK_;
@@ -571,6 +577,7 @@ private:
               const DBuf<float>& face, const DBuf<float>& vf, const DBuf<float>& ref);
     void rotateTo(double theta);
     void translateTo(double t);
+    void deformTo(double t);
     void updateRotDescriptors(double thetaMesh, double t);
     void amiConservePhi();
     void amiExchangeScalar(DBuf<float>& cellFld, DBuf<float>& inRef, const int* bc, int amiCode);
@@ -954,6 +961,9 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
         motion_.enabled = fc.motion.enabled;
         translationalMotion_ = fc.motion.translational;
         transVel_[0] = fc.motion.translationVel.x; transVel_[1] = fc.motion.translationVel.y; transVel_[2] = fc.motion.translationVel.z;
+        deformMotion_ = fc.motion.deformation;
+        deformAmp_ = fc.motion.deformAmp; deformOmega_ = fc.motion.deformOmega; deformDir_ = fc.motion.deformDir;
+        if (deformMotion_) { deformMesh_ = fc.mesh; deformBasePoints_ = fc.mesh.points; }
         motion_.mode = 0;
         motion_.hasTable = fc.motion.hasOmegaTable && !fc.motion.omegaTable.empty();
         motion_.table = fc.motion.omegaTable;
@@ -1363,6 +1373,46 @@ void Simulation::translateTo(double t)
                               cx0_.p, cy0_.p, cz0_.p, cx_.p, cy_.p, cz_.p);
 }
 
+void Simulation::deformTo(double t)
+{
+    if (!deformMotion_) return;
+    const Vec3 dd0 = deformDir_;
+    const double len = std::sqrt(dd0.x * dd0.x + dd0.y * dd0.y + dd0.z * dd0.z);
+    const double dx = len > 0.0 ? dd0.x / len : 1.0, dy = len > 0.0 ? dd0.y / len : 0.0, dz = len > 0.0 ? dd0.z / len : 0.0;
+    const double stretch = 1.0 + deformAmp_ * std::sin(deformOmega_ * t);
+    const double f = stretch - 1.0;
+    for (size_t i = 0; i < deformMesh_.points.size(); ++i) {
+        const Vec3& p = deformBasePoints_[i];
+        const double q = p.x * dx + p.y * dy + p.z * dz;
+        deformMesh_.points[i] = Vec3{p.x + f * q * dx, p.y + f * q * dy, p.z + f * q * dz};
+    }
+    MeshGeom g = computeMeshGeom(deformMesh_);
+    for (const auto& P : deformMesh_.patches) {
+        if (lowerStr(P.type) != "empty") continue;
+        for (int face = P.startFace; face < P.startFace + P.nFaces; ++face) {
+            g.delta[static_cast<size_t>(face)] = 0.0;
+            g.nonOrth[static_cast<size_t>(face)] = Vec3{};
+        }
+    }
+    auto d3 = [](const std::vector<Vec3>& v, int comp) {
+        std::vector<float> o(v.size());
+        for (size_t i = 0; i < v.size(); ++i)
+            o[i] = static_cast<float>(comp == 0 ? v[i].x : (comp == 1 ? v[i].y : v[i].z));
+        return o;
+    };
+    auto upD2 = [](DBuf<float>& d, const std::vector<double>& v) {
+        std::vector<float> fv(v.begin(), v.end());
+        d.up(fv);
+    };
+    cfx_.up(d3(g.faceCentre, 0)); cfy_.up(d3(g.faceCentre, 1)); cfz_.up(d3(g.faceCentre, 2));
+    sfx_.up(d3(g.faceArea, 0)); sfy_.up(d3(g.faceArea, 1)); sfz_.up(d3(g.faceArea, 2));
+    kx_.up(d3(g.nonOrth, 0)); ky_.up(d3(g.nonOrth, 1)); kz_.up(d3(g.nonOrth, 2));
+    cx_.up(d3(g.cellCentre, 0)); cy_.up(d3(g.cellCentre, 1)); cz_.up(d3(g.cellCentre, 2));
+    upD2(magSf_, g.magSf); upD2(delta_, g.delta); upD2(w_, g.weight); upD2(V_, g.cellVolume);
+    upD2(wallDist_, g.wallDistance);
+    mg_ = g;
+}
+
 void Simulation::updateRotDescriptors(double thetaMesh, double t)
 {
     if (!haveFaceRot_) return;
@@ -1404,6 +1454,12 @@ void Simulation::updateRotDescriptors(double thetaMesh, double t)
 
 void Simulation::meshVelocity(double t, double thetaPrev)
 {
+    if (deformMotion_) {
+        G_ = buildGeomView();
+        launch_mesh_velocity_disp(G_, cfPreX_.p, cfPreY_.p, cfPreZ_.p, static_cast<float>(dt_),
+                                  phiG_.p, ugx_.p, ugy_.p, ugz_.p);
+        return;
+    }
     if (translationalMotion_) {
         G_ = buildGeomView();
         launch_mesh_velocity_translate(G_, static_cast<float>(transVel_[0]), static_cast<float>(transVel_[1]),
@@ -2633,8 +2689,16 @@ void Simulation::run()
     // initial geometry at t = startTime
     const double theta0 = motion_.angleAt(startTime_);
     prevTheta_ = theta0;
-    if (motion_.enabled) rotateTo(theta0);
-    if (motion_.enabled && haveFaceRot_) updateRotDescriptors(theta0, startTime_);
+    if (motion_.enabled) {
+        if (deformMotion_) {
+            cfPreX_.alloc(nFaces_, false); cfPreY_.alloc(nFaces_, false); cfPreZ_.alloc(nFaces_, false);
+            deformTo(startTime_);
+            launch_copy(cfx_.p, cfPreX_.p, nFaces_);
+            launch_copy(cfy_.p, cfPreY_.p, nFaces_);
+            launch_copy(cfz_.p, cfPreZ_.p, nFaces_);
+        } else rotateTo(theta0);
+    }
+    if (motion_.enabled && haveFaceRot_ && !deformMotion_) updateRotDescriptors(theta0, startTime_);
     // Restart: reconstruct the mesh flux of the PREVIOUS time step (average angle velocity
     // over [startTime-dt, startTime], evaluated on the startTime geometry) so that the
     // ddtCorr flux of the first restarted step matches a continuous run.
@@ -2754,11 +2818,18 @@ void Simulation::run()
         // --- mesh motion to tNew ---
         if (motion_.enabled) {
             const double thetaNew = motion_.angleAt(tNew);
-            rotateTo(thetaNew);
-            if (translationalMotion_) translateTo(tNew);
-            if (haveFaceRot_) updateRotDescriptors(thetaNew, tNew);
+            if (deformMotion_) {
+                launch_copy(cfx_.p, cfPreX_.p, nFaces_);
+                launch_copy(cfy_.p, cfPreY_.p, nFaces_);
+                launch_copy(cfz_.p, cfPreZ_.p, nFaces_);
+                deformTo(tNew);
+            } else {
+                rotateTo(thetaNew);
+                if (translationalMotion_) translateTo(tNew);
+                if (haveFaceRot_) updateRotDescriptors(thetaNew, tNew);
+            }
             meshVelocity(tNew, prevTheta_);
-            if (fc_.pimple.correctPhi && (std::fabs(thetaNew - prevTheta_) > 1e-12 || translationalMotion_)) {
+            if (fc_.pimple.correctPhi && (std::fabs(thetaNew - prevTheta_) > 1e-12 || translationalMotion_ || deformMotion_)) {
                 const auto tc0 = Clock::now();
                 correctPhiForMesh();
                 const double d = std::chrono::duration<double>(Clock::now() - tc0).count();
