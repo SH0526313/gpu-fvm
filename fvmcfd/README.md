@@ -294,6 +294,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **transonic 与 OF12 逐符号对照（2026-12-25）**：读了 OF12 的 `gaussConvectionScheme::fvmDiv`（`lower=−w·F; upper=lower+F; negSumDiag`）与 `gaussLaplacianScheme::fvmLaplacianUncorrected`（`upper=+a; diag=−Σa`）以及 `fvMatrix::flux()`（`faceH = upper·ψ_N − lower·ψ_P`）：OF 的 pEqn = div(phid,p) − laplacian 的 faceH 化简恰为 `−a(ψ_N−ψ_P) + F·ψ_upwind`，与我们的 `k_phi_correct`(−a…)+`k_phi_add_conv`(F·ψ_up) **完全一致**；边界项也一致（vfP 分支）。→ 静态推导看结构无误，剩下的嫌疑：a) 我们 p 以 gauge + pAbs 参与对流（OF 是绝对 p）——替换看似等价但边界/插值处未必；b) 瞬态 `pSrc`(ddt rho) 与 psi·ddt(p) 在 transonic 下是否同 OF；c) PCG 在近似对称的 transonic 矩阵上到底收敛到哪。下一步：数值 A/B（同状态组装两套矩阵/残差比对）而非再推符号。
 
+
+**transonic 数值 A/B（2026-12-25）**：加 `FVMCFD_PMAT_DEBUG=1` 在 pressure assemble 后打印矩阵校验和（sumDiag / sumRhs / sumUpper / sumLower / sum|U−L|）。comp_duct 第 1 步对比：base `sumDiag=1.39753 sumRhs=0.000478164 sumUpper=-0.680245 sumLower=-0.680245 sum|U-L|=0` vs transonic `sumDiag=1.39754 sumRhs=0.000478161 sumUpper=-0.680245 sumLower=-0.680262 sum|U-L|=1.7e−5` → 低马赫下两套矩阵几乎完全一致 ✓；1 步 p max：base 0.1845 / transonic 0.1846（PCG 版）✓。说明 transonic 组装在低马赫极限正确；之前 bicgstab 版 p=0.22 的偏差仍未解释。
+
 ## 3. 命令行
 
 ```

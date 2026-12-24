@@ -2078,6 +2078,20 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
                              static_cast<float>(dt_), transonic_ ? phid_.p : nullptr,
                              transonic_ ? static_cast<float>(fc_.pAbs) : 0.0f);
     if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, pRefValue_);
+    if (std::getenv("FVMCFD_PMAT_DEBUG") && curStep_ <= 1 && no == 0) {
+        std::vector<float> hd(static_cast<size_t>(nCells_)), hr(static_cast<size_t>(nCells_));
+        pDiag_.dl(hd.data()); pRhs_.dl(hr.data());
+        double sd = 0.0, sr = 0.0, sabs = 0.0;
+        for (int i = 0; i < nCells_; ++i) { sd += hd[i]; sr += hr[i]; sabs += std::fabs(hr[i]); }
+        std::vector<float> hu(static_cast<size_t>(nInt_)), hl(static_cast<size_t>(nInt_));
+        double su = 0.0, sl = 0.0, sud = 0.0;
+        if (nInt_ > 0) {
+            pUpper_.dl(hu.data()); pLower_.dl(hl.data());
+            for (int i = 0; i < nInt_; ++i) { su += hu[i]; sl += hl[i]; sud += std::fabs(hu[i] - hl[i]); }
+        }
+        std::printf("[pmat] transonic=%d sumDiag=%.6g sumRhs=%.6g sum|rhs|=%.6g sumUpper=%.6g sumLower=%.6g sum|U-L|=%.6g\n",
+                    (int)transonic_, sd, sr, sabs, su, sl, sud);
+    }
 
     LduSolverParams prm;
     prm.maxIter = opt_.maxIterP;
