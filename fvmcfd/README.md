@@ -333,6 +333,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **喷管隔离续（2026-12-25）**：① 把 `nozzle_gentle` 的 transonic 关掉（nozzle_gentle_notr）20 步仍 NaN → 曲壁 comp_ 失稳与 transonic 项无关，是 comp_ 在曲壁网格本身的问题（不可压同网格 finite；等截面 comp_ finite）。② 对照 flat duct verbose：U 1→1.17→1.40（合理）；curved：U 1→1.48→1.79→2.38（加速偏快，随后崩）。③ 读了 OF12 correctPressure 的前半：`rhorAUf = interpolate(rho*rAU)`（我们 rAUeff_=rho*rAU 逐 cell 再按 w 插值 → 一致）；`rhof=interpolate(rho)`；OF 还有我们**没有**的 `constrainHbyA` / `constrainPressure` / `constrainPhid`（边界通量一致性约束），列为嫌疑。
 
+
+**可压缩 ddtCorr 项（2026-12-25）**：OF 的 comp_ 瞬态 `phiHbyA = rhof*flux(HbyA) + rhorAUf*fvc::ddtCorr(rho,U,phi)`；我们此前 comp_ 传 `useDdtCorr=0` 完全跳过。新增 `k_phi_hbya_comp_ddtcorr`：内部面 `corr = phiOld_mass − rhof·(U_old·Sf)`、`coeff = 1−min(|corr|/|phiOld|,1)`、`term_mass = rAUeff_f·(corr/dt)·coeff`，按 `term/rhof` 加到 phiHbyA（-> 之后乘 rhof 即得质量通量修正；transonic 时同样进入 phid）。全 13 项 check PASS；check_transonic 0.000735 → 0.003188（仍 < 0.01）。喷管 gentle（含无 transonic 版）20 步仍 NaN → ddtCorr 不是根因。另核实：OF `constrainPressure` 只作用于 fixedFluxPressure 边界，我们算例的 fixedValue/zeroGradient p 不受影响 → 可排除。
+
 ## 3. 命令行
 
 ```

@@ -377,6 +377,34 @@ __global__ void k_phi_hbya(GpuGeom G, const float* Hx, const float* Hy, const fl
     phiHbyA[f] = fl * G.mask[f];
 }
 
+__global__ void k_phi_hbya_comp_ddtcorr(GpuGeom G, const float* phiHbyAvol, const float* phiOld,
+                                         const float* Uox, const float* Uoy, const float* Uoz,
+                                         const float* rhof, const float* rAUeff, float dt, float* out)
+{
+    const long long f = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (f >= G.nFaces) return;
+    if (G.mask[f] == 0.0f) { out[f] = phiHbyAvol[f] * 0.0f; return; }
+    if (f < G.nIntFaces) {
+        const int own = G.owner[f], nei = G.neighbour[f];
+        const float w = G.w[f], omw = 1.0f - w;
+        float nux = Uox[nei], nuy = Uoy[nei], nuz = Uoz[nei];
+        cyc_to_owner(G, f, nux, nuy, nuz);
+        const float ux = w * Uox[own] + omw * nux;
+        const float uy = w * Uoy[own] + omw * nuy;
+        const float uz = w * Uoz[own] + omw * nuz;
+        const float fluxUold = ux * G.Sfx[f] + uy * G.Sfy[f] + uz * G.Sfz[f];
+        const float rho = rhof[f];
+        const float corr = phiOld[f] - rho * fluxUold;          // mass flux mismatch (old phi - rho*U_old.Sf)
+        const float coeff = 1.0f - fminf(fabsf(corr) / (fabsf(phiOld[f]) + 1e-15f), 1.0f);
+        const float rAUf = w * rAUeff[own] + omw * rAUeff[nei]; // rho*rAU interpolated (like OF rhorAUf)
+        const float term = rAUf * (corr / dt) * coeff;          // mass flux correction
+        out[f] = phiHbyAvol[f] + (rho > 0.0f ? term / rho : 0.0f);
+    } else {
+        out[f] = phiHbyAvol[f];
+    }
+}
+
+
 __global__ void k_phi_correct(GpuGeom G, const float* phiHbyA, const float* rAU,
                               const float* p, const float* vfP, const float* refP,
                               const float* gradP, float* phi)
@@ -2120,6 +2148,13 @@ void launch_buoyancy_source(const GpuGeom& G, const float* T, float TRef, float 
 void launch_thermo_rho(const GpuGeom& G, const float* p, const float* T, float pAbs, float Rgas, float* rho, float relax)
 {
     k_thermo_rho<<<gridFor(G.nCells), kBlock>>>(G, p, T, pAbs, Rgas, rho, relax);
+}
+
+void launch_phi_hbya_comp_ddtcorr(const GpuGeom& G, const float* phiHbyAvol, const float* phiOld,
+                                  const float* Uox, const float* Uoy, const float* Uoz,
+                                  const float* rhof, const float* rAUeff, float dt, float* out)
+{
+    k_phi_hbya_comp_ddtcorr<<<gridFor(G.nFaces), kBlock>>>(G, phiHbyAvol, phiOld, Uox, Uoy, Uoz, rhof, rAUeff, dt, out);
 }
 
 }  // namespace fvmcfd

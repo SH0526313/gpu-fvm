@@ -141,6 +141,9 @@ void launch_phi_hbya(const GpuGeom& G, const float* Hx, const float* Hy, const f
                      const float* Uox, const float* Uoy, const float* Uoz,
                      const float* phiOld, const float* phiGoldOld, const float* rAU,
                      float dt, int useDdtCorr, float* phiHbyA);
+void launch_phi_hbya_comp_ddtcorr(const GpuGeom& G, const float* phiHbyAvol, const float* phiOld,
+                                  const float* Uox, const float* Uoy, const float* Uoz,
+                                  const float* rhof, const float* rAUeff, float dt, float* out);
 void launch_phi_correct(const GpuGeom& G, const float* phiHbyA, const float* rAU,
                         const float* p, const float* vfP, const float* refP,
                         const float* gradP, float* phi);

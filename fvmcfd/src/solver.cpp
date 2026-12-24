@@ -2185,6 +2185,11 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     launch_phi_hbya(G_, Hx_.p, Hy_.p, Hz_.p, Ubx_.p, Uby_.p, Ubz_.p,
                     Uox_.p, Uoy_.p, Uoz_.p, phiOld_.p, phiGoldOld_.p, rAU_.p,
                     static_cast<float>(dt_), comp_ ? 0 : (steady_ ? 0 : (backward_ ? 0 : 1)), phiHbyA_.p);
+    if (comp_ && !steady_) {
+        // OpenFOAM phiHbyA includes rhorAUf*fvc::ddtCorr(rho,U,phi) (transient compressible)
+        launch_phi_hbya_comp_ddtcorr(G_, phiHbyA_.p, phiOld_.p, Uox_.p, Uoy_.p, Uoz_.p,
+                                     rhof_.p, rAUeff_.p, static_cast<float>(dt_), phiHbyA_.p);
+    }
     if (transonic_) {
         if (!phid_.p) phid_.alloc(nFaces_, true);
         launch_transonic_phid(G_, phiHbyA_.p, T_.p, static_cast<float>(fc_.Rgas), phid_.p);
