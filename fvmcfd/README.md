@@ -74,7 +74,21 @@ porous1
 }
 ```
 动量对角加隐式汇 S = (mu*d + 0.5*rho*f*|U|)*V（mu = rho*nu）。测试：稳态 cavity 中央盒 d=5000 → residualControl 在第 28 步达标（无源 34 步），Umax 0.888→0.874、mean 0.152→0.142。
-待做：fan 曲线 Δp(Q)、porous jump、cellZone 选区。
+**fanSource 已加（同 fvOptions 最小子集）**：
+```
+fan1
+{
+    type    fanSource;
+    boxMin  (x0 y0 z0);
+    boxMax  (x1 y1 z1);
+    axis    (1 0 0);      // 法向（会归一化）
+    area    0.01;         // 盘面积 [m2]
+    dp0     1.0;          // Δp(Q) = dp0 + dp1*Q + dp2*Q^2 [Pa], Q [m3/s]
+    dp1     0; dp2 0;
+}
+```
+每步在盒内按体积平均法向速度 U_n 求 Q = area*U_n，再求 Δp，力密度 = Δp*area/V_box 沿 axis 加到 RHS。测试：稳态 cavity 中央盒 axis=x、area=.01、dp0=1Pa → Umax 0.888→2.62、mean 0.152→0.608。
+待做：porous jump（薄面）、cellZone 选区。
 
 ## 3. 命令行
 

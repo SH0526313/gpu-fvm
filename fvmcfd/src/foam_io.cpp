@@ -1442,6 +1442,17 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
                 if (const DictNode* v = find_exact(n.sub, "f")) ps.f = node_scalar(*v, ctx);
                 c.porous.push_back(ps);
             }
+            if (s.type == "fanSource") {
+                FanSourceSettings fs; fs.name = n.key;
+                if (const DictNode* v = find_exact(n.sub, "boxMin")) fs.boxMin = node_vec3(*v, ctx);
+                if (const DictNode* v = find_exact(n.sub, "boxMax")) fs.boxMax = node_vec3(*v, ctx);
+                if (const DictNode* v = find_exact(n.sub, "axis")) fs.axis = node_vec3(*v, ctx);
+                if (const DictNode* v = find_exact(n.sub, "area")) fs.area = node_scalar(*v, ctx);
+                if (const DictNode* v = find_exact(n.sub, "dp0")) fs.dp0 = node_scalar(*v, ctx);
+                if (const DictNode* v = find_exact(n.sub, "dp1")) fs.dp1 = node_scalar(*v, ctx);
+                if (const DictNode* v = find_exact(n.sub, "dp2")) fs.dp2 = node_scalar(*v, ctx);
+                c.fan.push_back(fs);
+            }
         }
     }
 

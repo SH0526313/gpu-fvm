@@ -459,6 +459,11 @@ private:
     std::vector<PorousSourceSettings> porous_;
     std::vector<float> porSpec_;
     DBuf<float> porSpecD_;
+    std::vector<FanSourceSettings> fan_;
+    std::vector<std::vector<int>> fanCells_;
+    std::vector<double> fanVbox_;
+    std::vector<float> fanSpec_;
+    DBuf<float> fanSpecD_;
 
     GpuGeom G_;
     LduMatrixView momView_{}, pView_{}, scView_{};
@@ -718,6 +723,27 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
         porSpec_.insert(porSpec_.end(), d, d + 8);
     }
     if (!porSpec_.empty()) porSpecD_.up(porSpec_);
+    fan_ = fc.fan;
+    for (auto& fs : fan_) {
+        const double an = std::sqrt(fs.axis.x * fs.axis.x + fs.axis.y * fs.axis.y + fs.axis.z * fs.axis.z);
+        if (an > 0.0) { fs.axis.x /= an; fs.axis.y /= an; fs.axis.z /= an; }
+        std::vector<int> cells; double vb = 0.0;
+        for (int i = 0; i < nCells_; ++i) {
+            const Vec3& c = mg_.cellCentre[i];
+            if (c.x >= fs.boxMin.x && c.x <= fs.boxMax.x && c.y >= fs.boxMin.y && c.y <= fs.boxMax.y &&
+                c.z >= fs.boxMin.z && c.z <= fs.boxMax.z) { cells.push_back(i); vb += mg_.cellVolume[i]; }
+        }
+        fanCells_.push_back(cells); fanVbox_.push_back(vb);
+    }
+    if (!fan_.empty()) {
+        fanSpec_.assign(9 * fan_.size(), 0.0f);
+        for (size_t k = 0; k < fan_.size(); ++k) {
+            float* q = &fanSpec_[9 * k];
+            q[0] = static_cast<float>(fan_[k].boxMin.x); q[1] = static_cast<float>(fan_[k].boxMin.y); q[2] = static_cast<float>(fan_[k].boxMin.z);
+            q[3] = static_cast<float>(fan_[k].boxMax.x); q[4] = static_cast<float>(fan_[k].boxMax.y); q[5] = static_cast<float>(fan_[k].boxMax.z);
+        }
+        fanSpecD_.up(fanSpec_);
+    }
     if (opt.uInf >= 0.0) force_.magUInf = opt.uInf;
 
     // motion
@@ -1173,6 +1199,26 @@ void Simulation::momentumSolve(bool finalOuter)
         launch_momentum_source_box(G_, srcSpecD_.p, static_cast<int>(srcSpec_.size() / 9), srhsX_.p, srhsY_.p, srhsZ_.p);
     if (!porSpec_.empty())
         launch_porous_source_box(G_, porSpecD_.p, static_cast<int>(porSpec_.size() / 8), static_cast<float>(rho_ * nu_), static_cast<float>(rho_), Ux_.p, Uy_.p, Uz_.p, mDiag_.p);
+    if (!fan_.empty()) {
+        std::vector<float> hx(nCells_), hy(nCells_), hz(nCells_);
+        Ux_.dl(hx.data()); Uy_.dl(hy.data()); Uz_.dl(hz.data());
+        for (size_t k = 0; k < fan_.size(); ++k) {
+            const FanSourceSettings& fs = fan_[k];
+            double sum = 0.0;
+            for (int c : fanCells_[k])
+                sum += (hx[c] * fs.axis.x + hy[c] * fs.axis.y + hz[c] * fs.axis.z) * mg_.cellVolume[c];
+            const double Vb = fanVbox_[k];
+            const double Q = (Vb > 0.0) ? fs.area * (sum / Vb) : 0.0;
+            const double dp = fs.dp0 + fs.dp1 * Q + fs.dp2 * Q * Q;
+            const double fd = (Vb > 0.0) ? dp * fs.area / Vb : 0.0;
+            float* q = &fanSpec_[9 * k];
+            q[6] = static_cast<float>(fd * fs.axis.x);
+            q[7] = static_cast<float>(fd * fs.axis.y);
+            q[8] = static_cast<float>(fd * fs.axis.z);
+        }
+        fanSpecD_.up(fanSpec_);
+        launch_momentum_source_box(G_, fanSpecD_.p, static_cast<int>(fan_.size()), srhsX_.p, srhsY_.p, srhsZ_.p);
+    }
     LduSolverParams prm;
     prm.maxIter = opt_.maxIterU;
     prm.tolerance = opt_.absTol;

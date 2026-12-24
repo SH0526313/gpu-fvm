@@ -183,6 +183,15 @@ struct PorousSourceSettings {
     double f = 0.0;   // Forchheimer coefficient [1/m]
 };
 
+struct FanSourceSettings {
+    std::string name;
+    Vec3 boxMin{0.0, 0.0, 0.0};
+    Vec3 boxMax{0.0, 0.0, 0.0};
+    Vec3 axis{0.0, 0.0, 1.0};
+    double area = 0.0;                 // fan cross-section [m2]
+    double dp0 = 0.0, dp1 = 0.0, dp2 = 0.0;   // dp(Q) = dp0 + dp1*Q + dp2*Q^2  [Pa], Q [m3/s]
+};
+
 struct FoamCase {
     std::string caseDir;
     std::string timeName = "0";
@@ -197,6 +206,7 @@ struct FoamCase {
     ForceSettings force;
     std::vector<MomentumSourceSettings> sources;
     std::vector<PorousSourceSettings> porous;
+    std::vector<FanSourceSettings> fan;
 };
 
 }  // namespace fvmcfd
