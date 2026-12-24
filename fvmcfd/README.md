@@ -153,6 +153,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **pressureInletVelocity U BC（2026-12-24）**：新增 `BCU_PRESSUREINLET`：`U = n·(φ/|Sf|)`（法向速度取自面通量），vf=1。测：bench3d_duct 改压力驱动（inlet p=1 固定 + U pressureInletVelocity，outlet p=0）→ 30 步 max|U|=1.297、CD=0.11245，流动正常发展 ✓。回归 3 例 PASS diff 0。
 
+
+**压力功源项（2026-12-24）**：comp_ 模式下 T 方程加显式源 `srcT = (∂p/∂t + U·∇p)/(ρ·cp)`（kernel `launch_pressure_work`；cp 取 thermophysicalProperties 的 `Cp`，默认 1004.5；steady 时 ∂p/∂t=0）；每步开始快照 `pOld_`。测：压力驱动 duct（inlet p=1 → outlet 0）加 T=1000、R=100、α=1e-4，30 步 T 从 1000 降到 999.992（U·∇p<0 → 降温 ✓）。回归 3 例 PASS diff 0。
+
 ## 3. 命令行
 
 ```

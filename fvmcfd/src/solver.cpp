@@ -455,7 +455,7 @@ private:
     DBuf<int> bcT_;
     std::vector<int> probeCell_;
     bool comp_ = false;
-    DBuf<float> muEff_, muB_, rAUeff_, rhof_, rhoOld_, pSrc_;
+    DBuf<float> muEff_, muB_, rAUeff_, rhof_, rhoOld_, pSrc_, pOld_, pWorkSrc_;
     std::ofstream probeFile_;
     DBuf<float> rhoThermo_;
     DBuf<float> inT_, T_, To_, To2_, Tb_, vfT_, refT_, gT_, alphaCell_, alphaB_, srcT_, sinkT_;
@@ -1138,7 +1138,7 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     }
     if (fc_.haveThermo) rhoThermo_.alloc(nCells_, true);
     comp_ = fc_.haveThermo && haveT_;
-    if (comp_) { muEff_.alloc(nCells_, true); muB_.alloc(nBF_, true); rAUeff_.alloc(nCells_, true); rhof_.alloc(nFaces_, true); rhoOld_.alloc(nCells_, true); pSrc_.alloc(nCells_, true); }
+    if (comp_) { muEff_.alloc(nCells_, true); muB_.alloc(nBF_, true); rAUeff_.alloc(nCells_, true); rhof_.alloc(nFaces_, true); rhoOld_.alloc(nCells_, true); pSrc_.alloc(nCells_, true); pOld_.alloc(nCells_, true); pWorkSrc_.alloc(nCells_, true); }
 
     gU_.alloc(9ULL * nCells_, true); gP_.alloc(3ULL * nCells_, true);
     gK_.alloc(3ULL * nCells_, true); gOm_.alloc(3ULL * nCells_, true);
@@ -2361,6 +2361,7 @@ void Simulation::run()
         launch_face_rho(G_, rhoThermo_.p, rhof_.p);
         launch_mul_arr(nFaces_, phi_.p, rhof_.p, phi_.p);
         launch_copy(rhoThermo_.p, rhoOld_.p, nCells_);
+        launch_copy(p_.p, pOld_.p, nCells_);
     }
     double lastWriteT = startTime_;
     bool wroteLastStep = false;
@@ -2374,6 +2375,7 @@ void Simulation::run()
                                 : curTime_ + dt_;
         curTime_ = tNew;
         if (comp_ && !steady_) launch_copy(rhoThermo_.p, rhoOld_.p, nCells_);
+        if (comp_ && !steady_) launch_copy(p_.p, pOld_.p, nCells_);
         const auto s0 = Clock::now();
         {
             float f = 1.0f;
@@ -2457,6 +2459,11 @@ void Simulation::run()
             launch_bc_scalar(G_, bcT_.p, inT_.p, T_.p, Tb_.p, vfT_.p, refT_.p, phi_.p);
             launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
             GpuS sT = gpuS(T_, To_, To2_, Tb_, vfT_, refT_);
+            if (comp_) {
+                launch_pressure_work(G_, p_.p, pOld_.p, static_cast<float>(dt_), steady_ ? 1 : 0,
+                                     gP_.p, Ux_.p, Uy_.p, Uz_.p, rhoThermo_.p,
+                                     static_cast<float>(fc_.Cp > 0.0 ? fc_.Cp : 1004.5), srcT_.p);
+            }
             LduSolverParams prmT;
             prmT.maxIter = opt_.maxIterTurb;
             prmT.tolerance = opt_.absTol;

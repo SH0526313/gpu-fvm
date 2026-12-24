@@ -1651,6 +1651,25 @@ __global__ void k_ddt_rho_src(GpuGeom G, const float* rho, const float* rhoOld, 
     out[P] = -G.V[P] * (rho[P] - rhoOld[P]) / dt;
 }
 
+__global__ void k_pressure_work(GpuGeom G, const float* p, const float* pOld, float dt, int steady,
+                                const float* gradP, const float* Ux, const float* Uy, const float* Uz,
+                                const float* rho, float cp, float* src)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    const int n = G.nCells;
+    const float dpdt = steady ? 0.0f : (p[P] - pOld[P]) / dt;
+    const float udp = Ux[P] * gradP[P] + Uy[P] * gradP[n + P] + Uz[P] * gradP[2 * n + P];
+    src[P] = (dpdt + udp) / (fmaxf(rho[P], 1e-30f) * cp);
+}
+
+void launch_pressure_work(const GpuGeom& G, const float* p, const float* pOld, float dt, int steady,
+                          const float* gradP, const float* Ux, const float* Uy, const float* Uz,
+                          const float* rho, float cp, float* src)
+{
+    k_pressure_work<<<gridFor(G.nCells), kBlock>>>(G, p, pOld, dt, steady, gradP, Ux, Uy, Uz, rho, cp, src);
+}
+
 void launch_ddt_rho_src(const GpuGeom& G, const float* rho, const float* rhoOld, float dt, float* out)
 {
     k_ddt_rho_src<<<gridFor(G.nCells), kBlock>>>(G, rho, rhoOld, dt, out);

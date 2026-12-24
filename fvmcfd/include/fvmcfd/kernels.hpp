@@ -207,6 +207,9 @@ void launch_fan_projection(const int* fanOff, const int* fanIdx, const double* f
                            const double* axes, int nFan, double* out);
 void launch_face_rho(const GpuGeom& G, const float* rho, float* rhof);
 void launch_mul_arr(long long n, const float* a, const float* b, float* out);
+void launch_pressure_work(const GpuGeom& G, const float* p, const float* pOld, float dt, int steady,
+                          const float* gradP, const float* Ux, const float* Uy, const float* Uz,
+                          const float* rho, float cp, float* src);
 void launch_ddt_rho_src(const GpuGeom& G, const float* rho, const float* rhoOld, float dt, float* out);
 void launch_mu_b(const GpuGeom& G, const float* rho, const float* nutB, float nu, float* out);
 void launch_buoyancy_source(const GpuGeom& G, const float* T, float TRef, float beta,
