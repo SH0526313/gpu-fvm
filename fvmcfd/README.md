@@ -342,6 +342,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **强喷管（M≈1）续（2026-12-25）**：修了 rho 时序后，`nozzle_unsteady`（U 入口 50、p 入口 gauge 50000 / 出口 −20000、slip、transonic yes）在 dt=0.001 仍 NaN；dt=0.0002（声学 CFL≈1.7）100 步 finite：t=0.02 时 Umax=456.7（**M=1.44**）、p_gauge [−77368, 36449]；dt=5e−5 100 步 Umax=200（M=0.63）。→ 高马赫算例现在能跑（声速 CFL 限制），M≈1 基准有希望；已让 of12-ref 跑同一强 BC 的 OF-12 参照作对照。
 
+
+**M≈1 基准（2026-12-25）**：OF-12 强喷管参照（of12_nozzle_hot，U 入口 50、p abs 150000/80000、dt=1e−3、div(phid,p) vanAlbada）：400 步稳定，约 step50 定型；**max|U|=606.73、max Mach=1.9187**，p_gauge∈[−76862, 48304]，rho∈[0.2314, 1.483]，声速线 x≈1.56，max Mach 在 x≈2.79,y≈0.11。fvmcfd 同一 BC（dt=2e−4）：t=0.02 Umax 456.7 M1.44 → t=0.06 513.5 M1.62 → t=0.2 516.9 M1.635、p_gauge [−89947, 35681] 收敛（dt=1e−3 仍 NaN → 声学 CFL 限制）。差异归因：我们的 transonic `div(phid,p)` 用一阶 upwind，OF 参照用 vanAlbada（更小耗散→更高马赫）。新增 `cases/nozzle_hot` + check_transonic 第 3 项（300 步 finite & 1.3<M<1.8）；全套 13+3 项 check PASS。
+
 ## 3. 命令行
 
 ```

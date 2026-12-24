@@ -65,7 +65,23 @@ def main():
         print(("PASS" if goodn else "FAIL"),
               "nozzle_gentle 100 steps transonic: finite=%s max|U|=%.3f (OF12 23.70) p_gauge=[%.2f, %.2f] (OF12 [-42.8, 396.6])"
               % (finite, umax, pmin, pmax))
-        sys.exit(0 if (good and goodn) else 1)
+        # hot transonic nozzle (U=50, p 50k/-20k): supersonic branch; OF12 reference (vanAlbada)
+        # reaches M=1.92, our upwind div(phid,p) reaches M~1.6 at dt=2e-4 (CFL limit on dt=1e-3)
+        hcase = os.path.join(root, "cases", "nozzle_hot")
+        hf = run(exe, hcase, 300, os.path.join(td, "hot"))
+        ph = last_p(hf)
+        ufile2 = sorted(glob.glob(os.path.join(hf, "*", "U")))[-1]
+        su2 = open(ufile2).read()
+        k2 = su2.find("internalField"); l2 = su2.find("boundaryField")
+        nums2 = re.findall(r"\(([-0-9.eE]+) ([-0-9.eE]+) ([-0-9.eE]+)\)", su2[k2:l2])
+        um2 = [(float(t[0]) ** 2 + float(t[1]) ** 2) ** 0.5 for t in nums2]
+        finite2 = all(math.isfinite(x) for x in ph) and all(math.isfinite(x) for x in um2)
+        m2 = max(um2) / 316.2278 if um2 else 0.0
+        goodh = finite2 and 1.3 < m2 < 1.8
+        print(("PASS" if goodh else "FAIL"),
+              "nozzle_hot 300 steps transonic: finite=%s max_M=%.3f (OF12 vanAlbada 1.92; upwind here)"
+              % (finite2, m2))
+        sys.exit(0 if (good and goodn and goodh) else 1)
 
 if __name__ == "__main__":
     main()
