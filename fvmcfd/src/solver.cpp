@@ -1311,7 +1311,12 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
         }
     }
     upD(sfx_, d3(g.faceArea, 0)); upD(sfy_, d3(g.faceArea, 1)); upD(sfz_, d3(g.faceArea, 2));
-    upD(kx_, d3(g.nonOrth, 0)); upD(ky_, d3(g.nonOrth, 1)); upD(kz_, d3(g.nonOrth, 2));
+    {
+        const bool zno = std::getenv("FVMCFD_ZERO_NONORTH") != nullptr;
+        std::vector<double> z(static_cast<size_t>(nFaces_), 0.0);
+        upD(kx_, zno ? z : d3(g.nonOrth, 0)); upD(ky_, zno ? z : d3(g.nonOrth, 1)); upD(kz_, zno ? z : d3(g.nonOrth, 2));
+        upD(kx0_, zno ? z : d3(g.nonOrth, 0)); upD(ky0_, zno ? z : d3(g.nonOrth, 1)); upD(kz0_, zno ? z : d3(g.nonOrth, 2));
+    }
     upD(cx_, d3(g.cellCentre, 0)); upD(cy_, d3(g.cellCentre, 1)); upD(cz_, d3(g.cellCentre, 2));
 
     upD(magSf_, g.magSf); upD(delta_, g.delta); upD(w_, g.weight); upD(V_, g.cellVolume);
@@ -1672,7 +1677,13 @@ void Simulation::applyDeformedPoints()
     };
     cfx_.up(d3(g.faceCentre, 0)); cfy_.up(d3(g.faceCentre, 1)); cfz_.up(d3(g.faceCentre, 2));
     sfx_.up(d3(g.faceArea, 0)); sfy_.up(d3(g.faceArea, 1)); sfz_.up(d3(g.faceArea, 2));
-    kx_.up(d3(g.nonOrth, 0)); ky_.up(d3(g.nonOrth, 1)); kz_.up(d3(g.nonOrth, 2));
+    if (std::getenv("FVMCFD_ZERO_NONORTH")) {
+        kx_.up(std::vector<float>(static_cast<size_t>(nFaces_), 0.0f));
+        ky_.up(std::vector<float>(static_cast<size_t>(nFaces_), 0.0f));
+        kz_.up(std::vector<float>(static_cast<size_t>(nFaces_), 0.0f));
+    } else {
+        kx_.up(d3(g.nonOrth, 0)); ky_.up(d3(g.nonOrth, 1)); kz_.up(d3(g.nonOrth, 2));
+    }
     cx_.up(d3(g.cellCentre, 0)); cy_.up(d3(g.cellCentre, 1)); cz_.up(d3(g.cellCentre, 2));
     upD2(magSf_, g.magSf); upD2(delta_, g.delta); upD2(w_, g.weight); upD2(V_, g.cellVolume);
     upD2(wallDist_, g.wallDistance);

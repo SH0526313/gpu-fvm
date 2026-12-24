@@ -327,6 +327,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **超温和喷管也发散（2026-12-25）**：构造 `nozzle_gentle`（U=1、p 线性 500→0、transonic yes、slip 壁）：第 3 步 U 2.38（合理），第 10 步 p 到 [−5298, 6083]、U max 9.6，第 20 步 NaN；p 入口改 zeroGradient 仍 NaN；noSlip 壁仍 NaN。→ 与马赫数、p 入口 Dirichlet、slip 无关，触发点锁定在**喷管网格/几何（变截面、非正交）**或与 comp_duct 的其它差异（comp_duct 矩形 duct，U=1 时 30 步稳定）。下一步：同生成器造等截面网格对比，或算喷管网格非正交/斜度统计。
 
+
+**喷管几何隔离试验（2026-12-25）**：① 用同一生成器造**等截面**网格 `nozzle_gentle_flat`（同 BC：U=1、p 线性 500→0、slip、transonic yes）：20 步 **finite**；② 曲壁喷管 `nozzle_gentle` 同条件 20 步 **NaN** → 触发点在**曲壁/变截面几何**。③ 网格非正交角：曲壁 max 16.4° / mean 5.5°，等截面 0°。④ 加 `FVMCFD_ZERO_NONORTH=1` 把 G.nonOrth(=K) 清零后曲壁喷管仍 NaN → 不是显式非正交修正项。⑤ 去掉 T（不可压）在同一曲壁网格上跑 20 步 finite → 是 **comp_ 离散在曲壁网格上的问题**（不可压无碍）。13 项 check 仍全 PASS。
+
 ## 3. 命令行
 
 ```
