@@ -2219,7 +2219,8 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
                         r.finalResidual, (int)r.converged);
         }
     } else {
-        LduSolveResult r = ldu_->pcg(pView_, p_.p, pRhs_.p, prm);
+        LduSolveResult r = transonic_ ? ldu_->bicgstab(pView_, p_.p, pRhs_.p, prm)
+                                      : ldu_->pcg(pView_, p_.p, pRhs_.p, prm);
         lastPIters_ = r.iterations;
         lastPRelResid_ = r.initialResidual > 0 ? r.finalResidual / r.initialResidual : r.finalResidual;
         lastPInitResid_ = r.initialResidual;

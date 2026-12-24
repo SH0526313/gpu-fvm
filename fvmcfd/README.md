@@ -300,6 +300,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **displacementLaplacian 动网格 solver（2026-12-25）**：`dynamicMeshDict` subdict `displacementLaplacian { movingPatches (...); displacement table ((t (x y z)) ...); }`（语法同 inverseDistance）。每步对 3 个分量解 `laplacian(1, d)=0`（`k_disp_laplace_assemble`：内部 a=magSf·delta；边界 Dirichlet=表值 on moving patches、其余 patch 0、empty vf=0；ldu pcg maxIter 500, tol 1e−9）→ 单元位移按 owner/neighbour 平均到点 → `applyDeformedPoints`（共用 MeshGeom/volSrc/meshVelocity）；互斥守卫同 inverseDistance。验：新 `cases/dlap_cavity` 20 步 finite、p maxdiff 0.0516 vs 静态基线（运动生效，与 invdist 0.3246 不同 → 求解器不同）；`check_deform.py` 加入该检查；全套 12 项 check PASS。
 
+
+**BiCGStab 重启 bug 修复 + transonic 改用 BiCGStab（2026-12-25）**：`solve_bicgstab` 原来每 8 步（kChunk）重置 rhat/p/v（restart）：对近似对称的 transonic 压力矩阵 16 步就 stall（残差反增）→ 早停给出错误解（p 0.22 vs 0.185）。改成**单次不重启**的 BiCGStab（rhat/p/v 只初始化一次；每 kChunk 步只算真残差 b−Ax 判收敛、不改递归状态）。修后 comp_duct_trans corrector1 24 步 conv=1（1.2e−9），p after solve 0.2011 / 0.1846 与 PCG 完全一致；`pressureCorrector`：`transonic_ ? bicgstab : pcg`；check_transonic 0.0021 < 0.01 ✓；run_all_checks 13 项全 PASS。喷管稳态两例（totalPressure/pressureInletVelocity）仍 NaN——与 linear solver 无关的稳态 SIMPLE 问题。
+
 ## 3. 命令行
 
 ```

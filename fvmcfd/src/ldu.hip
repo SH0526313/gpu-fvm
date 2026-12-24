@@ -523,46 +523,36 @@ struct LduSolver::Impl {
         // iterations to verify the true residual. This removes ~5 synchronising copies
         // per iteration that dominated small-matrix solve time.
         const int kChunk = 8;
-        double last_norm = r0norm;
+        // one BiCGStab cycle (no restart between chunks): restarting resets rhat every 8
+        // iterations and destroys the Krylov subspace (seen stalling on the near-symmetric
+        // transonic pressure matrix); check the true residual but keep the recursive state.
+        launch_copy(rhat, r);
+        launch_fill(p, 0.0f);
+        launch_fill(v, 0.0f);
+        launch_bicg_init();
         while (!ok && done < max_iter) {
-            // r holds the true residual b - A x here. Start a BiCGStab cycle.
-            const int done_before = done;
-            launch_copy(rhat, r);
-            launch_fill(p, 0.0f);
-            launch_fill(v, 0.0f);
-            launch_bicg_init();
-
-            int inner = 0;
-            while (inner < kChunk && done < max_iter) {
-                dot_dev(rhat, r, slots);                       // slots[0] = rho
-                launch_bicg_beta();                            // slots[11] = beta
-                launch_p_update_dev();                         // p = r + beta*(p - omega*v)
-                launch_precond(phat, invDiag, p);              // phat = M^-1 p
-                launch_spmv(A, phat, v);                       // v = A phat
-                dot_dev(rhat, v, slots + 1);                   // slots[1] = r0v
-                launch_bicg_alpha();                           // alpha, -alpha, rho_old <- rho
-                launch_axpby_dev(s, 1.0f, r, slots + 12, v);   // s = r - alpha v
-                launch_precond(shat, invDiag, s);              // shat = M^-1 s
-                launch_spmv(A, shat, t);                       // t = A shat
-                dot2_dev(t, s, t, t, slots, slots + 1);        // slots[0]=t.s, slots[1]=t.t
-                launch_bicg_omega();                           // omega, -omega
-                launch_xadd2_dev(x, phat, slots + 9, shat, slots + 10);
-                launch_axpby_dev(r, 1.0f, s, slots + 13, t);   // r = s - omega t
-                ++done;
-                ++inner;
+            dot_dev(rhat, r, slots);                       // slots[0] = rho
+            launch_bicg_beta();                            // slots[11] = beta
+            launch_p_update_dev();                         // p = r + beta*(p - omega*v)
+            launch_precond(phat, invDiag, p);              // phat = M^-1 p
+            launch_spmv(A, phat, v);                       // v = A phat
+            dot_dev(rhat, v, slots + 1);                   // slots[1] = r0v
+            launch_bicg_alpha();                           // alpha, -alpha, rho_old <- rho
+            launch_axpby_dev(s, 1.0f, r, slots + 12, v);   // s = r - alpha v
+            launch_precond(shat, invDiag, s);              // shat = M^-1 s
+            launch_spmv(A, shat, t);                       // t = A shat
+            dot2_dev(t, s, t, t, slots, slots + 1);        // slots[0]=t.s, slots[1]=t.t
+            launch_bicg_omega();                           // omega, -omega
+            launch_xadd2_dev(x, phat, slots + 9, shat, slots + 10);
+            launch_axpby_dev(r, 1.0f, s, slots + 13, t);   // r = s - omega t
+            ++done;
+            if (done % kChunk == 0 || done == max_iter) {
+                launch_spmv(A, x, tmp);
+                launch_axpby(s, 1.0f, b, -1.0f, tmp);      // s = b - A x (recursive r untouched)
+                final_res = std::sqrt(dot(s, s));
+                if (std::isfinite(final_res) && final_res <= threshold) { ok = true; break; }
+                if (!std::isfinite(final_res)) break;
             }
-
-            // Verify with the true residual b - A x; BiCGStab's recursive r can drift in float.
-            launch_spmv(A, x, tmp);
-            launch_axpby(r, 1.0f, b, -1.0f, tmp);
-            final_res = std::sqrt(dot(r, r));
-            if (std::isfinite(final_res) && final_res <= threshold) {
-                ok = true;
-                break;
-            }
-            if (done == done_before) break;  // breakdown with no progress; r is fresh now
-            if (!std::isfinite(final_res) || !(final_res < last_norm)) break;  // stalled / breakdown
-            last_norm = final_res;
         }
 
         res.iterations = done;
