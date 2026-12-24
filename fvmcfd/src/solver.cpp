@@ -411,7 +411,7 @@ private:
     long long steps_ = 1;
     int nOuter_ = 1, nCorrectors_ = 1, nNonOrth_ = 0;
     bool steady_ = false;
-    double relaxP_ = 1.0, relaxK_ = 1.0, relaxOm_ = 1.0;
+    double relaxP_ = 1.0, relaxK_ = 1.0, relaxOm_ = 1.0, relaxRho_ = 1.0;
     // solver tolerances resolved as: CLI flag > case fvSolution relTol > built-in default
     double pRelTol_ = 2e-2, pFinalRelTol_ = 2e-3;
     double uRelTol_ = 5e-2, uFinalRelTol_ = 1e-2;
@@ -700,6 +700,7 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
                                     kkf.tolerance, turbRelTol_, turbFinalRelTol_);
     }
     relaxU_ = static_cast<float>(fc.pimple.relaxU > 0.0 ? fc.pimple.relaxU : 1.0);
+    relaxRho_ = fc.pimple.relaxRho > 0.0 ? fc.pimple.relaxRho : 1.0;
     residualControlOn_ = fc.pimple.hasResidualControl;
     rcP_ = fc.pimple.residP; rcU_ = fc.pimple.residU; rcK_ = fc.pimple.residK; rcOmega_ = fc.pimple.residOmega;
     pRefCell_ = fc.pimple.pRefCell >= 0 && fc.pimple.pRefCell < nCells_ ? fc.pimple.pRefCell : 0;
@@ -2351,7 +2352,7 @@ void Simulation::run()
         probeFile_ << "\n";
     }
     if (comp_) {
-        launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas), rhoThermo_.p);
+        launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas), rhoThermo_.p, 1.0f);
         launch_face_rho(G_, rhoThermo_.p, rhof_.p);
         launch_mul_arr(nFaces_, phi_.p, rhof_.p, phi_.p);
     }
@@ -2442,7 +2443,7 @@ void Simulation::run()
         }
 
         if (fc_.haveThermo && haveT_) {
-            launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas), rhoThermo_.p);
+            launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas), rhoThermo_.p, static_cast<float>(relaxRho_));
             launch_face_rho(G_, rhoThermo_.p, rhof_.p);
         }
         if (haveT_) {

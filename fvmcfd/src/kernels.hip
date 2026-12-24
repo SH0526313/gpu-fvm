@@ -1580,11 +1580,12 @@ void launch_fan_projection(const int* fanOff, const int* fanIdx, const double* f
 }
 
 
-__global__ void k_thermo_rho(GpuGeom G, const float* p, const float* T, float pAbs, float Rgas, float* rho)
+__global__ void k_thermo_rho(GpuGeom G, const float* p, const float* T, float pAbs, float Rgas, float* rho, float relax)
 {
     const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (P >= G.nCells) return;
-    rho[P] = (p[P] + pAbs) / (Rgas * fmaxf(T[P], 1e-6f));
+    const float rhoNew = (p[P] + pAbs) / (Rgas * fmaxf(T[P], 1e-6f));
+    rho[P] = rho[P] + relax * (rhoNew - rho[P]);
 }
 
 __global__ void k_buoyancy_source(GpuGeom G, const float* T, float TRef, float beta,
@@ -1647,9 +1648,9 @@ void launch_buoyancy_source(const GpuGeom& G, const float* T, float TRef, float 
     k_buoyancy_source<<<gridFor(G.nCells), kBlock>>>(G, T, TRef, beta, gx, gy, gz, rho0, rhsX, rhsY, rhsZ);
 }
 
-void launch_thermo_rho(const GpuGeom& G, const float* p, const float* T, float pAbs, float Rgas, float* rho)
+void launch_thermo_rho(const GpuGeom& G, const float* p, const float* T, float pAbs, float Rgas, float* rho, float relax)
 {
-    k_thermo_rho<<<gridFor(G.nCells), kBlock>>>(G, p, T, pAbs, Rgas, rho);
+    k_thermo_rho<<<gridFor(G.nCells), kBlock>>>(G, p, T, pAbs, Rgas, rho, relax);
 }
 
 }  // namespace fvmcfd

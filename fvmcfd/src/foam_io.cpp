@@ -1668,6 +1668,7 @@ void read_solution_settings(FoamCase& c, const std::string& system_dir)
             const double v = relax_for("U"); if (v > 0.0) p.relaxU = v;
             const double vp = relax_for("p"); if (vp > 0.0) p.relaxP = vp;
             const double vk = relax_for("k"); if (vk > 0.0) p.relaxK = vk;
+            const double vr = relax_for("rho"); if (vr > 0.0) p.relaxRho = vr;
             const double vo = relax_for("omega"); if (vo > 0.0) p.relaxOmega = vo;
         }
     }

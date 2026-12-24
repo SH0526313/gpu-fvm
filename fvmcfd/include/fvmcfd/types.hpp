@@ -144,6 +144,7 @@ struct PimpleSettings {
     double relaxP = 1.0;
     double relaxK = 1.0;
     double relaxOmega = 1.0;
+    double relaxRho = 1.0;
     // residualControl (fvSolution SIMPLE/PIMPLE block): stop when all listed field residuals are below tol
     bool hasResidualControl = false;
     double residP = -1.0, residU = -1.0, residK = -1.0, residOmega = -1.0;

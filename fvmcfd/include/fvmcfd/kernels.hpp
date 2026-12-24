@@ -211,7 +211,7 @@ void launch_mu_b(const GpuGeom& G, const float* rho, const float* nutB, float nu
 void launch_buoyancy_source(const GpuGeom& G, const float* T, float TRef, float beta,
                               float gx, float gy, float gz, float rho0,
                               float* rhsX, float* rhsY, float* rhsZ);
-void launch_thermo_rho(const GpuGeom& G, const float* p, const float* T, float pAbs, float Rgas, float* rho);
+void launch_thermo_rho(const GpuGeom& G, const float* p, const float* T, float pAbs, float Rgas, float* rho, float relax);
 void launch_momentum_source_sel(const GpuGeom& G, const float* spec, const int* sel, int nSrc, float* rhsX, float* rhsY, float* rhsZ);
 void launch_porous_source_sel(const GpuGeom& G, const float* spec, const int* sel, int nSrc, float mu, float rho,
                               const float* Ux, const float* Uy, const float* Uz, float* diag);
