@@ -123,6 +123,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **平移刚体网格运动（2026-12-24）**：`constant/dynamicMeshDict` 写 `velocity (vx vy vz);`（可带 `motionSolver solidBody;`）→ 每步 `translateTo(t)`：几何从 base 平移 `vel*(t-startTime)`，`meshVelocity` 取 uniform V（phiG=V·Sf、ug=V），`correctPhi` 同旋转路径触发。kernel：`launch_translate_geometry` / `launch_mesh_velocity_translate`。验证：bench3d_duct 加 velocity (0.1 0 0) 跑 30 步 → CD 0.09178→0.09170、Cm 0.02295→0.02292（运动确实影响流场），velocity 0 结果与无运动一致；回归 3 例 PASS diff 0。未做：旋转+平移同开、deforming mesh、AMR。
 
+
+**湍流入口 BC（2026-12-24）**：`k` 的 `turbulentIntensityKineticEnergyInlet`（`intensity <I>;` → k = 1.5·(I·|U|)^2，|U| 取该面 U 入口值，覆盖 value）；`turbulentMixingLengthFrequencyInlet` / `turbulentMixingLengthDissipationRateInlet` 映射 fixedValue（用 field 自带 value）。验证：bench3d_duct 改 kOmegaSST + inlet k BC 该类型（I=0.05，U=1）→ 写出的 k inlet 值全为 0.00375 ✓；回归 3 例 PASS diff 0。
+
 ## 3. 命令行
 
 ```

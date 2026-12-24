@@ -148,6 +148,9 @@ int mapKbc(const std::string& raw)
     if (t == "inletoutlet") return BCS_INLETOUTLET;
     if (t == "kqrwallfunction") return BCS_ZEROGRAD;
     if (t == "fixedgradient") return BCS_FIXEDGRADIENT;
+    if (t == "turbulentintensitykineticenergyinlet") return BCS_FIXED;
+    if (t == "turbulentmixinglengthfrequencyinlet") return BCS_FIXED;
+    if (t == "turbulentmixinglengthdissipationrateinlet") return BCS_FIXED;
     if (t == "zerogradient" || t == "symmetry" || t == "symmetryplane" || t == "calculated" || t == "slip")
         return BCS_ZEROGRAD;
     if (t == "empty") return BCS_EMPTY;
@@ -161,6 +164,8 @@ int mapObc(const std::string& raw)
     if (t == "inletoutlet") return BCS_INLETOUTLET;
     if (t == "omegawallfunction") return BCS_OMEGAWALL;
     if (t == "fixedgradient") return BCS_FIXEDGRADIENT;
+    if (t == "turbulentmixinglengthfrequencyinlet") return BCS_FIXED;
+    if (t == "turbulentintensitykineticenergyinlet") return BCS_FIXED;
     if (t == "zerogradient" || t == "symmetry" || t == "symmetryplane" || t == "calculated" || t == "slip")
         return BCS_ZEROGRAD;
     if (t == "empty") return BCS_EMPTY;
@@ -294,6 +299,13 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
             }
             if (model == 1) {
                 readScalarSource(kd, tk == BCS_FIXED ? 0 : (tk == BCS_INLETOUTLET ? 2 : (tk == BCS_FIXEDGRADIENT ? 4 : -1)), off, nF, b.inK);
+                if (lowerStr(kd.type) == "turbulentintensitykineticenergyinlet") {
+                    for (int i = 0; i < nF; ++i) {
+                        const double I = kd.intensity.empty() ? 0.05 : (kd.intensity.size() == 1 ? kd.intensity[0] : kd.intensity[static_cast<size_t>(i)]);
+                        const double ux = b.inUx[off + i], uy = b.inUy[off + i], uz = b.inUz[off + i];
+                        b.inK[off + i] = static_cast<float>(1.5 * I * I * (ux * ux + uy * uy + uz * uz));
+                    }
+                }
                 readScalarSource(kd, 0, off, nF, b.kb);
                 readScalarSource(od, to == BCS_FIXED ? 0 : (to == BCS_INLETOUTLET ? 2 : (to == BCS_FIXEDGRADIENT ? 4 : -1)), off, nF, b.inOm);
                 readScalarSource(od, 0, off, nF, b.omb);

@@ -1239,6 +1239,11 @@ FieldData read_field_file(const std::string& path, const std::string& name, int 
             else if (c.key == "p0") target = &out.refValue;   // totalPressure p0
             else if (c.key == "refGrad") target = &out.refGrad;
             else if (c.key == "gradient") target = &out.refGrad;   // fixedGradient
+            else if (c.key == "intensity") {
+                double iv = 0.0;
+                if (!c.toks.empty() && to_double(c.toks[0], iv)) { out.intensity.assign(1, iv); continue; }
+                target = &out.intensity; comp = 1;
+            }
             else if (c.key == "valueFraction") { target = &out.valueFraction; comp = 1; }
             else if (c.key == "theta") target = &out.theta;
             else continue;
