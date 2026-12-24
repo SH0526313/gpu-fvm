@@ -62,6 +62,22 @@ def main():
                   (spread, [round(x, 4) for x in vals], ref))
             ok &= good
 
+        # rotational periodic AMI pair with transformType omitted (transform inferred from normals)
+        d, out = run(exe, os.path.join(root, "cases", "ami_rotation"), 3000, os.path.join(td, "rot"))
+        v = scalar_internal(last_field(d, "T"))
+        if len(v) != 32:
+            print("FAIL ami_rotation expected 32 cells, got", len(v)); ok = False
+        else:
+            # cells are ordered theta-major: 8 theta columns x 4 radial positions
+            prof = [v[r] for r in range(4)]
+            uniform = all(abs(v[i] - prof[i % 4]) < 1e-4 for i in range(32))
+            ref = [0.186, 0.471, 0.7088, 0.9128]
+            close = all(abs(a - b) < 0.02 for a, b in zip(prof, ref))
+            good = uniform and close
+            print(("PASS" if good else "FAIL"), "ami_rotation inferred rotational AMI T=%s ref=%s uniform=%s" %
+                  ([round(x, 4) for x in prof], ref, uniform))
+            ok &= good
+
         d, out = run(exe, os.path.join(root, "cases", "ami_flow"), 200, os.path.join(td, "flow"),
                      {"FVMCFD_AMI_DEBUG": "1"})
         m = None

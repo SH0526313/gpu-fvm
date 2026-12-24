@@ -266,6 +266,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **AMI 凹多边形裁剪（2026-12-25）**：`compute_ami_weights` 的 clip 多边形 polyB 不再对非凸面直接 fail：`poly_is_convex` 判非凸时用 ear clipping（`poly_triangulate`，边界接触顶点也算 inside 以拒绝穿过顶点的对角）三角化后逐片裁剪求和。自检（`FVMCFD_AMI_POLY_TEST=1`）：L 形凹多边形 area 3.0 → triArea 3.0（4 片）→ 与 [0,1.5]² 正方形相交 clipArea 2.0 ✓；check_ami 结果不变；全套检查 PASS。
 
+
+**AMI 缺省 transformType 推断（2026-12-25）**：两 patch 都未写 transformType、且面积加权平均法向平面度 >0.9 时，用 `n_A → −n_B` 推旋转：轴 = normalize(n_A×(−n_B))、θ = atan2(|cross|, dot)，再由 `R(ca−c)+c = cb` 的 2D 逆解（Δ=2(1−cosθ)）求轴线垂足 c，残差校验；否则保持平移回退。同轮修：AMI 3D bbox 剔除加 1e−12 相对容差（旋转后面坐标 −2.5e−23 与 A 的 0 精确比较被误剔 → 一个面 coverage=0 → 之前直接 fail）。验：新 `cases/ami_rotation`（cyclic→cyclicAMI、无 transformType）：`FVMCFD_AMI_DEBUG` 打印推理 axis=(0 0 1) centre≈0 θ=1.571；`check_ami.py` 新检查 T=[0.186,0.471,0.7088,0.9128] 与 rotcyc 参考一致、θ 向均匀；全套 11 项 check PASS。
+
 ## 3. 命令行
 
 ```

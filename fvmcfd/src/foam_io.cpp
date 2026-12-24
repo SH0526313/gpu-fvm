@@ -1154,6 +1154,11 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
         return cc + v * ca + cross(k, v) * sa + k * (dot(k, v) * (1.0 - ca));
     };
 
+    auto rotVec = [](const Vec3& x, const Vec3& a, double ang) -> Vec3 {
+        const double c = std::cos(ang), s = std::sin(ang);
+        return x * c + cross(a, x) * s + a * (dot(a, x) * (1.0 - c));
+    };
+
     std::vector<std::vector<std::pair<int, double>>> rows(static_cast<size_t>(m.nFaces));
     std::vector<double> rotAngRow(static_cast<size_t>(m.nFaces), 0.0);
     std::vector<Vec3> rotAxRow(static_cast<size_t>(m.nFaces), Vec3{0.0, 0.0, 0.0});
@@ -1171,7 +1176,7 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
         if (!pa.transformType.empty() && !pb.transformType.empty() &&
             pa.transformType != pb.transformType)
             fail(ctx, "cyclicAMI patches '" + pa.name + "' / '" + pb.name + "' declare different transformType");
-        const bool rot = (pa.transformType == "rotational" || pb.transformType == "rotational");
+        bool rot = (pa.transformType == "rotational" || pb.transformType == "rotational");
         Vec3 ax{0, 0, 1}, ccq{0, 0, 0};
         double theta = 0.0;
         if (rot) {
@@ -1181,6 +1186,45 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
             const Vec3 va0 = ca - ccq, vb0 = cb - ccq;
             const Vec3 va = va0 - ax * dot(ax, va0), vb = vb0 - ax * dot(ax, vb0);
             theta = std::atan2(dot(ax, cross(va, vb)), dot(va, vb));
+        } else if (pa.transformType.empty() && pb.transformType.empty()) {
+            // transformType omitted: infer a rotation from planar patch normals
+            // (a periodic pair maps the outward normal nA onto -nB)
+            Vec3 SA{0, 0, 0}, SB{0, 0, 0};
+            double sumA = 0.0, sumB = 0.0;
+            for (int k = 0; k < na; ++k) { const Vec3 v = faceArea(pa.startFace + k); SA = SA + v; sumA += mag(v); }
+            for (int k = 0; k < nb; ++k) { const Vec3 v = faceArea(pb.startFace + k); SB = SB + v; sumB += mag(v); }
+            const double mA = mag(SA), mB = mag(SB);
+            if (mA > 1e-30 && mB > 1e-30 && mA / std::max(sumA, 1e-30) > 0.9 && mB / std::max(sumB, 1e-30) > 0.9) {
+                const Vec3 nA = SA * (1.0 / mA), nB = SB * (1.0 / mB);
+                const Vec3 tgt = nB * (-1.0);
+                const double cs = dot(nA, tgt);
+                const Vec3 cr = cross(nA, tgt);
+                const double sn = mag(cr);
+                if (cs < 0.99 && cs > -0.999 && sn > 1e-12) {
+                    const Vec3 a = cr * (1.0 / sn);
+                    const double th = std::atan2(sn, cs);
+                    const Vec3 Rca = rotVec(ca, a, th);
+                    const Vec3 bvec = cb - Rca;
+                    Vec3 u = cross(a, Vec3{1.0, 0.0, 0.0});
+                    if (mag(u) < 1e-6) u = cross(a, Vec3{0.0, 1.0, 0.0});
+                    u = u * (1.0 / std::max(mag(u), 1e-30));
+                    const Vec3 v = cross(a, u);
+                    const double bx = dot(bvec, u), by = dot(bvec, v);
+                    const double onec = 1.0 - cs;
+                    const double Delta = 2.0 * onec;
+                    if (Delta > 1e-14) {
+                        const double cx = (onec * bx - sn * by) / Delta;
+                        const double cy = (sn * bx + onec * by) / Delta;
+                        const Vec3 ccor = u * cx + v * cy;
+                        if (mag(rotAbout(ca, a, ccor, th) - cb) < 1e-6 * (1.0 + mag(cb))) {
+                            ax = a; ccq = ccor; theta = th; rot = true;
+                            if (std::getenv("FVMCFD_AMI_DEBUG"))
+                                std::printf("[ami] inferred rotational transform '%s'->'%s': axis=(%.4g %.4g %.4g) centre=(%.4g %.4g %.4g) theta=%.4g rad\n",
+                                            pa.name.c_str(), pb.name.c_str(), ax.x, ax.y, ax.z, ccq.x, ccq.y, ccq.z, theta);
+                        }
+                    }
+                }
+            }
         }
         const Vec3 d = cb - ca;   // translation A -> B
         auto transformBtoA = [&](const Vec3& x) -> Vec3 {
@@ -1279,10 +1323,11 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
                             candList.push_back(kb);
                         }
                     }
+            const double bev = 1e-12 * std::max(1.0, std::max(ax1 - ax0, std::max(ay1 - ay0, az1 - az0)));
             for (int kb : candList) {
                 const int fb = pb.startFace + kb;
-                if (bx1[kb] < ax0 || bx0[kb] > ax1 || by1[kb] < ay0 || by0[kb] > ay1 ||
-                    bz1[kb] < az0 || bz0[kb] > az1) continue;
+                if (bx1[kb] < ax0 - bev || bx0[kb] > ax1 + bev || by1[kb] < ay0 - bev || by0[kb] > ay1 + bev ||
+                    bz1[kb] < az0 - bev || bz0[kb] > az1 + bev) continue;
                 std::vector<P2> polyB;
                 for (const Vec3& q : bPts[static_cast<size_t>(kb)]) polyB.push_back(proj(q));
                 if (polyB.size() < 3) continue;
