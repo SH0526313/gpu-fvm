@@ -188,6 +188,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **旋转 cyclic 回归算例（2026-12-24）**：`cases/rotcyc_conduction`（四分之一圆环纯导热，cyclc 旋转周期）、`cases/rotcyc_solidbody`（固体刚体旋转 ω×r）进仓库；`tools/check_rotcyc.py` 自动跑并断言：导热 θ 向均匀（spread 1e-6）+ 径向解析误差 0.025；刚体旋转 max|U−ω×r|=0.0021。
 
+
+**cyclicAMI 第一步：面-面重叠权重（2026-12-24）**：`foam_io.cpp` 的 `compute_ami_weights`——读 type `cyclicAMI` patch 对（`neighbourPatch`；可选 `transformType rotational` + `rotationAxis/rotationCentre`，否则用质心差平移/恒等），对每 A 面把 B 面旋/移到 A 帧、投影到 A 平面做 2D 多边形裁剪（Sutherland–Hodgman），面积归一化得权重行（行和=1），存 `PolyMesh.amiRowPtr/amiCol/amiW`（CSR，全局 face 索引）。诊断：`FVMCFD_AMI_DEBUG=1` 打印行数/条目/权重范围；`FVMCFD_AMI_ONLY=1` 读完 case 打印后退出。测：双块非一致圆环接口（r=0.75，内块 8 面/外块 16 面）→ pairs=1 rows=24 entries=32 max|rowsum−1|=3e−8 w∈[0.4965,1] ✓；回归 3 例 PASS。注：**尚未接入求解器**（cyclicAMI 的 field BC 还没映射，也不做耦合）——下一步做边界耦合。
+
 ## 3. 命令行
 
 ```

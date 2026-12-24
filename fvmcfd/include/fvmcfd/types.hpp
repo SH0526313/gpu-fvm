@@ -63,6 +63,10 @@ struct PolyMesh {
     std::vector<Vec3> faceRotAxis;
     std::vector<Vec3> faceRotCentre;
     std::vector<double> faceRotAngle;
+    // cyclicAMI weights: CSR rows keyed by global face index (rows only for cyclicAMI faces)
+    std::vector<int> amiRowPtr;   // size nFaces+1
+    std::vector<int> amiCol;      // target face index (global)
+    std::vector<float> amiW;      // weights (rows sum to 1)
 };
 
 // One boundary-field patch entry, values expanded per face.

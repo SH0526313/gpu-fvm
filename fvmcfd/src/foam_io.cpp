@@ -994,6 +994,205 @@ void read_face_rot(const std::string& path, PolyMesh& mesh)
     expect_char(lx, path, ')', "after faceRot list");
 }
 
+
+// ---------------------------------------------------------------------------
+// cyclicAMI weights (face-to-face overlap by polygon clipping in the face plane)
+struct P2 { double x, y; };
+static double poly_area2d(const std::vector<P2>& p)
+{
+    double s = 0.0;
+    const size_t n = p.size();
+    for (size_t i = 0; i < n; ++i) {
+        const P2& a = p[i];
+        const P2& b = p[(i + 1) % n];
+        s += a.x * b.y - b.x * a.y;
+    }
+    return 0.5 * s;
+}
+static std::vector<P2> poly_clip(const std::vector<P2>& subject, const std::vector<P2>& clip)
+{
+    std::vector<P2> out = subject;
+    const size_t n = clip.size();
+    for (size_t e = 0; e < n && !out.empty(); ++e) {
+        const P2 A = clip[e], B = clip[(e + 1) % n];
+        auto side = [&](const P2& p) { return (B.x - A.x) * (p.y - A.y) - (B.y - A.y) * (p.x - A.x); };
+        std::vector<P2> inp = out;
+        out.clear();
+        const size_t m = inp.size();
+        for (size_t i = 0; i < m; ++i) {
+            const P2 cur = inp[i], nxt = inp[(i + 1) % m];
+            const double dc = side(cur), dn = side(nxt);
+            const bool inc = dc >= 0.0, inn = dn >= 0.0;
+            if (inc) out.push_back(cur);
+            if (inc != inn) {
+                const double t = dc / (dc - dn);
+                out.push_back(P2{cur.x + t * (nxt.x - cur.x), cur.y + t * (nxt.y - cur.y)});
+            }
+        }
+    }
+    return out;
+}
+
+void compute_ami_weights(PolyMesh& m, const std::string& ctx)
+{
+    struct Pair { int a, b; };
+    std::vector<Pair> pairs;
+    for (size_t i = 0; i < m.patches.size(); ++i) {
+        const PolyMesh::Patch& p = m.patches[i];
+        if (p.type != "cyclicAMI") continue;
+        if (p.neighbourPatch.empty())
+            fail(ctx, "cyclicAMI patch '" + p.name + "' has no neighbourPatch");
+        int ib = -1;
+        for (size_t j = 0; j < m.patches.size(); ++j)
+            if (m.patches[j].name == p.neighbourPatch) { ib = static_cast<int>(j); break; }
+        if (ib < 0) fail(ctx, "cyclicAMI patch '" + p.name + "': neighbourPatch not found");
+        if (static_cast<int>(i) < ib) pairs.push_back({static_cast<int>(i), ib});
+    }
+    if (pairs.empty()) return;
+
+    auto faceCentre = [&](int f) -> Vec3 {
+        const int s = m.faceStart[f], e = m.faceStart[f + 1];
+        Vec3 c{0, 0, 0};
+        for (int j = s; j < e; ++j) c = c + m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])];
+        return c * (1.0 / static_cast<double>(e - s));
+    };
+    auto faceArea = [&](int f) -> Vec3 {
+        const int s = m.faceStart[f], e = m.faceStart[f + 1];
+        Vec3 c{0, 0, 0};
+        for (int j = s; j < e; ++j) c = c + m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])];
+        c = c * (1.0 / static_cast<double>(e - s));
+        Vec3 sf{0, 0, 0};
+        for (int j = s; j < e; ++j) {
+            const Vec3& a = m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])];
+            const Vec3& b = m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>((j + 1 == e) ? s : j + 1)])];
+            sf = sf + cross(a - c, b - c) * 0.5;
+        }
+        return sf;
+    };
+    auto rotAbout = [](const Vec3& p, const Vec3& ax, const Vec3& cc, double ang) -> Vec3 {
+        const double len = std::sqrt(dot(ax, ax));
+        const Vec3 k = len > 0.0 ? ax * (1.0 / len) : ax;
+        const Vec3 v = p - cc;
+        const double ca = std::cos(ang), sa = std::sin(ang);
+        return cc + v * ca + cross(k, v) * sa + k * (dot(k, v) * (1.0 - ca));
+    };
+
+    std::vector<std::vector<std::pair<int, double>>> rows(static_cast<size_t>(m.nFaces));
+
+    for (const Pair& pr : pairs) {
+        const PolyMesh::Patch& pa = m.patches[static_cast<size_t>(pr.a)];
+        const PolyMesh::Patch& pb = m.patches[static_cast<size_t>(pr.b)];
+        const int na = pa.nFaces, nb = pb.nFaces;
+        if (na == 0 || nb == 0) continue;
+        Vec3 ca{0, 0, 0}, cb{0, 0, 0};
+        for (int k = 0; k < na; ++k) ca = ca + faceCentre(pa.startFace + k);
+        for (int k = 0; k < nb; ++k) cb = cb + faceCentre(pb.startFace + k);
+        ca = ca * (1.0 / na);
+        cb = cb * (1.0 / nb);
+        const bool rot = (pa.transformType == "rotational" || pb.transformType == "rotational");
+        Vec3 ax{0, 0, 1}, ccq{0, 0, 0};
+        double theta = 0.0;
+        if (rot) {
+            ax = pa.hasRotationAxis ? pa.rotationAxis : (pb.hasRotationAxis ? pb.rotationAxis : Vec3{0, 0, 1});
+            ax = ax * (1.0 / std::sqrt(dot(ax, ax)));
+            ccq = pa.hasRotationCentre ? pa.rotationCentre : (pb.hasRotationCentre ? pb.rotationCentre : Vec3{0, 0, 0});
+            const Vec3 va0 = ca - ccq, vb0 = cb - ccq;
+            const Vec3 va = va0 - ax * dot(ax, va0), vb = vb0 - ax * dot(ax, vb0);
+            theta = std::atan2(dot(ax, cross(va, vb)), dot(va, vb));
+        }
+        const Vec3 d = cb - ca;   // translation A -> B
+        auto transformBtoA = [&](const Vec3& x) -> Vec3 {
+            return rot ? rotAbout(x, ax, ccq, -theta) : (x - d);
+        };
+
+        std::vector<double> areaA(static_cast<size_t>(na), 0.0), areaB(static_cast<size_t>(nb), 0.0);
+        for (int k = 0; k < na; ++k) areaA[static_cast<size_t>(k)] = mag(faceArea(pa.startFace + k));
+        for (int k = 0; k < nb; ++k) areaB[static_cast<size_t>(k)] = mag(faceArea(pb.startFace + k));
+
+        // per-face 2D polygons (A in its own plane; B transformed into that plane)
+        for (int ka = 0; ka < na; ++ka) {
+            const int fa = pa.startFace + ka;
+            const Vec3 nA = faceArea(fa);
+            const double magA = mag(nA);
+            if (magA <= 0.0) continue;
+            const Vec3 nHat = nA * (1.0 / magA);
+            const Vec3 o = faceCentre(fa);
+            Vec3 u = cross(nHat, Vec3{1.0, 0.0, 0.0});
+            if (mag(u) < 1e-12) u = cross(nHat, Vec3{0.0, 1.0, 0.0});
+            u = u * (1.0 / mag(u));
+            const Vec3 v = cross(nHat, u);
+            auto proj = [&](const Vec3& x) -> P2 { const Vec3 r = x - o; return P2{dot(r, u), dot(r, v)}; };
+            std::vector<P2> polyA;
+            for (int j = m.faceStart[fa]; j < m.faceStart[fa + 1]; ++j)
+                polyA.push_back(proj(m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])]));
+            // bounding box of A in-plane
+            double minx = 1e300, maxx = -1e300, miny = 1e300, maxy = -1e300;
+            for (const P2& q : polyA) { minx = std::min(minx, q.x); maxx = std::max(maxx, q.x); miny = std::min(miny, q.y); maxy = std::max(maxy, q.y); }
+            std::vector<std::pair<int, double>> ov;
+            for (int kb = 0; kb < nb; ++kb) {
+                const int fb = pb.startFace + kb;
+                // bbox reject by transformed centroid
+                const P2 cbf = proj(transformBtoA(faceCentre(fb)));
+                const double rB = std::sqrt(areaB[static_cast<size_t>(kb)]) + 1e-12;
+                if (cbf.x + rB < minx || cbf.x - rB > maxx || cbf.y + rB < miny || cbf.y - rB > maxy) continue;
+                std::vector<P2> polyB;
+                for (int j = m.faceStart[fb]; j < m.faceStart[fb + 1]; ++j)
+                    polyB.push_back(proj(transformBtoA(m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])])));
+                if (poly_area2d(polyB) < 0.0) std::reverse(polyB.begin(), polyB.end());
+                std::vector<P2> inter = poly_clip(polyA, polyB);
+                if (inter.size() < 3) continue;
+                const double a2 = std::fabs(poly_area2d(inter));
+                if (a2 <= 1e-18) continue;
+                ov.push_back({fb, a2});
+            }
+            double sumA = 0.0;
+            for (const auto& e : ov) sumA += e.second;
+            if (sumA <= 0.0) continue;
+            for (const auto& e : ov) {
+                const double wa = e.second / sumA;
+                rows[static_cast<size_t>(fa)].push_back({e.first, wa});
+                rows[static_cast<size_t>(e.first)].push_back({fa, e.second / std::max(areaB[static_cast<size_t>(e.first - pb.startFace)], 1e-30)});
+            }
+            (void)areaA;
+        }
+    }
+    // B rows may not sum exactly 1 (conservative sharing): renormalise every row to sum 1
+    m.amiRowPtr.assign(static_cast<size_t>(m.nFaces) + 1, 0);
+    m.amiCol.clear();
+    m.amiW.clear();
+    for (int f = 0; f < m.nFaces; ++f) {
+        m.amiRowPtr[static_cast<size_t>(f)] = static_cast<int>(m.amiCol.size());
+        auto& r = rows[static_cast<size_t>(f)];
+        double s = 0.0;
+        for (const auto& e : r) s += e.second;
+        if (s <= 0.0) continue;
+        for (const auto& e : r) {
+            m.amiCol.push_back(e.first);
+            m.amiW.push_back(static_cast<float>(e.second / s));
+        }
+    }
+    m.amiRowPtr[static_cast<size_t>(m.nFaces)] = static_cast<int>(m.amiCol.size());
+
+    if (std::getenv("FVMCFD_AMI_DEBUG")) {
+        int nrows = 0, nempty = 0;
+        double worst = 0.0;
+        for (int f = 0; f < m.nFaces; ++f) {
+            const int b = m.amiRowPtr[static_cast<size_t>(f)], e = m.amiRowPtr[static_cast<size_t>(f + 1)];
+            if (e > b) {
+                ++nrows;
+                double rs = 0.0;
+                for (int k = b; k < e; ++k) rs += m.amiW[static_cast<size_t>(k)];
+                worst = std::max(worst, std::fabs(rs - 1.0));
+            }
+        }
+        double wmin = 1e300, wmax = -1e300;
+        for (float wv : m.amiW) { wmin = std::min(wmin, static_cast<double>(wv)); wmax = std::max(wmax, static_cast<double>(wv)); }
+        std::printf("[ami] pairs=%d rows=%d (empty rows %d of total) entries=%d max|rowsum-1|=%.3g w=[%.4g,%.4g]\n",
+                    static_cast<int>(pairs.size()), nrows, static_cast<int>(m.nFaces) - nrows,
+                    static_cast<int>(m.amiW.size()), worst, wmin, wmax);
+    }
+}
+
 void read_cell_zones(const std::string& path, PolyMesh& mesh)
 {
     std::string buf;
@@ -1881,6 +2080,7 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
     if (!anyCyclicPatch) read_face_rot(meshDir + "/faceRot", m);
     read_cell_zones(meshDir + "/cellZones", m);
     finalize_topology(m, meshDir);
+    compute_ami_weights(m, meshDir);
 
     c.U = read_field_file(timeDir + "/U", "U", 3, m, true);
     c.p = read_field_file(timeDir + "/p", "p", 1, m, true);

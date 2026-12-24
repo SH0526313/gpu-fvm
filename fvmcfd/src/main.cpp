@@ -5,6 +5,7 @@
 #include "fvmcfd/solver.hpp"
 
 #include <chrono>
+#include <cstdlib>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -197,6 +198,10 @@ int run_command(const ParsedCommand& pc, const std::function<int(const FoamCase&
     }
 
     FoamCase fc = readFoamCase(pc.caseDir, opt.timeName);
+    if (std::getenv("FVMCFD_AMI_ONLY")) {
+        std::printf("[ami-only] case read ok, nFaces=%d\n", fc.mesh.nFaces);
+        return 0;
+    }
     const int rc = runner(fc, opt);
     return rc == 0 ? 0 : 1;
 }
