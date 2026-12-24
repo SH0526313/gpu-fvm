@@ -1382,7 +1382,12 @@ void Simulation::momentumSolve(bool finalOuter)
         fanSpecD_.up(fanSpec_);
         launch_momentum_source_sel(G_, fanSpecD_.p, fanSelD_.p, static_cast<int>(fan_.size()), mRhsX_.p, mRhsY_.p, mRhsZ_.p);
     }
-    launch_make_solve_rhs(G_, mRhsX_.p, mRhsY_.p, mRhsZ_.p, gP_.p, srhsX_.p, srhsY_.p, srhsZ_.p);
+    if (fc_.haveBuoy && haveT_) {
+        launch_buoyancy_source(G_, T_.p, static_cast<float>(fc_.TRef), static_cast<float>(fc_.beta),
+                               static_cast<float>(fc_.gravity.x), static_cast<float>(fc_.gravity.y), static_cast<float>(fc_.gravity.z),
+                               static_cast<float>(rho_), mRhsX_.p, mRhsY_.p, mRhsZ_.p);
+    }
+        launch_make_solve_rhs(G_, mRhsX_.p, mRhsY_.p, mRhsZ_.p, gP_.p, srhsX_.p, srhsY_.p, srhsZ_.p);
     LduSolverParams prm;
     prm.maxIter = opt_.maxIterU;
     prm.tolerance = opt_.absTol;

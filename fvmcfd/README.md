@@ -129,6 +129,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **自适应时间步（2026-12-24）**：controlDict `adjustTimeStep true;` + `maxCo` / `maxDeltaT` 生效（之前只解析未用）：每步结束用 `k_courant_max` 算 Co_max，`dt *= clamp(maxCo/Co_max, 0.2, 1.2)` 并 cap 到 `maxDeltaT`；步内用 `curTime_` 跟踪真实时间（tNew = curTime+dt，forceProfile 的 t 亦用它）。测试：cavity_re100 开 adjustTimeStep → dt 0.005→0.006→0.0072…（1.2 倍增长），Co_max≈1.03 在 maxCo 附近；cavity_of（controlDict 本来就有 adjustTimeStep true）现在真的按 Co 调 dt（t=0.01389 at step 2），其回归基线已按新行为更新；3 例回归 PASS diff 0。
 
+
+**Boussinesq 浮力源（2026-12-24）**：需要 `0/T` + `constant/temperatureProperties` 的 `beta` / `TRef` + `constant/g`（`value (gx gy gz);`）。动量源 `S = −ρ0·β·(T−TRef)·g·V`（显式加到 mRhs，kernel `launch_buoyancy_source`）。验证：2D 周期通道（nu=alpha=0.01, beta=6, Ra≈4700）热底/冷顶（不稳定分层）→ max|U|=0.568 出现对流；冷底/热顶（稳定）→ max|U|=0 ✓。注：Gr 太高（如 nu=1e-5）时显式源会发散，需合理 Ra。
+
 ## 3. 命令行
 
 ```

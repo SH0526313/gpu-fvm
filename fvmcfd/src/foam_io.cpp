@@ -1741,6 +1741,11 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
     {
         const Dict d = read_dict_file(constantDir + "/temperatureProperties", false);
         if (const DictNode* v = find_exact(d, "alpha")) c.alphaT = node_scalar(*v, "temperatureProperties");
+        if (const DictNode* v = find_exact(d, "beta")) c.beta = node_scalar(*v, "temperatureProperties");
+        if (const DictNode* v = find_exact(d, "TRef")) c.TRef = node_scalar(*v, "temperatureProperties");
+        const Dict gd = read_dict_file(constantDir + "/g", false);
+        if (const DictNode* v = find_exact(gd, "value")) c.gravity = node_vec3(*v, "constant/g");
+        c.haveBuoy = c.T.present && c.beta != 0.0;
     }
     {
         const Dict d = read_dict_file(constantDir + "/thermophysicalProperties", false);

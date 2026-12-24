@@ -222,6 +222,10 @@ struct FoamCase {
     ForceSettings force;
     FieldData T;            // optional passive/energy scalar T
     double alphaT = 0.0;     // diffusivity from constant/temperatureProperties (alpha)
+    // Boussinesq buoyancy: source = -rho0*beta*(T - TRef)*g*V (constant/g: value (gx gy gz))
+    bool haveBuoy = false;
+    double beta = 0.0, TRef = 0.0;
+    Vec3 gravity{0.0, -9.81, 0.0};
     // ideal-gas thermo (constant/thermophysicalProperties): rho = (p + pAbs)/(R*T)
     bool haveThermo = false;
     double Rgas = 287.05, Cp = 1004.5, pAbs = 1e5;

@@ -1587,6 +1587,23 @@ __global__ void k_thermo_rho(GpuGeom G, const float* p, const float* T, float pA
     rho[P] = (p[P] + pAbs) / (Rgas * fmaxf(T[P], 1e-6f));
 }
 
+__global__ void k_buoyancy_source(GpuGeom G, const float* T, float TRef, float beta,
+                                  float gx, float gy, float gz, float rho0,
+                                  float* rhsX, float* rhsY, float* rhsZ)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    const float f = -rho0 * beta * (T[P] - TRef) * G.V[P];
+    rhsX[P] += f * gx; rhsY[P] += f * gy; rhsZ[P] += f * gz;
+}
+
+void launch_buoyancy_source(const GpuGeom& G, const float* T, float TRef, float beta,
+                            float gx, float gy, float gz, float rho0,
+                            float* rhsX, float* rhsY, float* rhsZ)
+{
+    k_buoyancy_source<<<gridFor(G.nCells), kBlock>>>(G, T, TRef, beta, gx, gy, gz, rho0, rhsX, rhsY, rhsZ);
+}
+
 void launch_thermo_rho(const GpuGeom& G, const float* p, const float* T, float pAbs, float Rgas, float* rho)
 {
     k_thermo_rho<<<gridFor(G.nCells), kBlock>>>(G, p, T, pAbs, Rgas, rho);
