@@ -197,6 +197,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **AMI 半距修正（2026-12-24）**：边界面的 delta 是 cell→face 距离（约为跨界面 cell-cell 距离一半），故 `amiExchangeScalar/Vector` 改为 `ref = 0.5·own + 0.5·Σ w·target_cell` —— 导热对 [0.190,0.482,0.718,0.915] vs rotcyc 精确 [0.186,0.471,0.709,0.913]（误差 ~1%）；回归 + check_rotcyc PASS。
 
+
+**ami-review 修复（2026-12-24）**：按只读审码修：P0-2 A 行权重改为 O/areaA、B 行 O/areaB，去掉强制行和=1 的再归一（coverage 保留，实测 [0.9848,1.0030]）；FVMCFD_AMI_DEBUG 打印 coverage，FVMCFD_AMI_FAIL_IF_PARTIAL=1 时 partial 报错；bbox 改用 polyB 顶点 bbox（原 sqrt(area) 会漏重叠）；面积阈值改相对 1e-12·areaA。P0-3：每行存旋转描述符 amiRotAxis/amiRotAngle，向量 exchange 对目标矢量 R(∓θ) 旋转（A 行 −θ、B 行 +θ）。P1-2：exchange 按 field BC 类型逐面门控（bc 数组是 device 指针，需 dl 到 host 再判断）。P1-6 mapNutBc 加 cyclicami；P1-5 correctPhiForMesh pcv 纳入 BCP_AMI。验：AMI 导热 [0.1894,0.4805,0.7154,0.9148] vs rotcyc 参考 [0.186,0.471,0.709,0.913]；regression + check_rotcyc PASS。**未做**：P0-1 两侧通量守恒映射（phi 用对面加权覆盖）、P1-1 按距离加权的 conductance、P1-3 缺省 transformType 推断与共面/法向校验、P2 性能（exchange 仍 host 循环）。
+
 ## 3. 命令行
 
 ```

@@ -1078,6 +1078,8 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
     };
 
     std::vector<std::vector<std::pair<int, double>>> rows(static_cast<size_t>(m.nFaces));
+    std::vector<double> rotAngRow(static_cast<size_t>(m.nFaces), 0.0);
+    std::vector<Vec3> rotAxRow(static_cast<size_t>(m.nFaces), Vec3{0.0, 0.0, 0.0});
 
     for (const Pair& pr : pairs) {
         const PolyMesh::Patch& pa = m.patches[static_cast<size_t>(pr.a)];
@@ -1131,65 +1133,79 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
             std::vector<std::pair<int, double>> ov;
             for (int kb = 0; kb < nb; ++kb) {
                 const int fb = pb.startFace + kb;
-                // bbox reject by transformed centroid
-                const P2 cbf = proj(transformBtoA(faceCentre(fb)));
-                const double rB = std::sqrt(areaB[static_cast<size_t>(kb)]) + 1e-12;
-                if (cbf.x + rB < minx || cbf.x - rB > maxx || cbf.y + rB < miny || cbf.y - rB > maxy) continue;
                 std::vector<P2> polyB;
                 for (int j = m.faceStart[fb]; j < m.faceStart[fb + 1]; ++j)
                     polyB.push_back(proj(transformBtoA(m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])])));
+                if (polyB.size() < 3) continue;
+                double bminx = 1e300, bmaxx = -1e300, bminy = 1e300, bmaxy = -1e300;
+                for (const P2& q : polyB) { bminx = std::min(bminx, q.x); bmaxx = std::max(bmaxx, q.x); bminy = std::min(bminy, q.y); bmaxy = std::max(bmaxy, q.y); }
+                if (bmaxx < minx || bminx > maxx || bmaxy < miny || bminy > maxy) continue;
                 if (poly_area2d(polyB) < 0.0) std::reverse(polyB.begin(), polyB.end());
                 std::vector<P2> inter = poly_clip(polyA, polyB);
                 if (inter.size() < 3) continue;
                 const double a2 = std::fabs(poly_area2d(inter));
-                if (a2 <= 1e-18) continue;
+                if (a2 <= 1e-12 * std::max(areaA[static_cast<size_t>(ka)], 1e-30)) continue;
                 ov.push_back({fb, a2});
             }
-            double sumA = 0.0;
-            for (const auto& e : ov) sumA += e.second;
-            if (sumA <= 0.0) continue;
+            if (ov.empty()) continue;
             for (const auto& e : ov) {
-                const double wa = e.second / sumA;
-                rows[static_cast<size_t>(fa)].push_back({e.first, wa});
-                rows[static_cast<size_t>(e.first)].push_back({fa, e.second / std::max(areaB[static_cast<size_t>(e.first - pb.startFace)], 1e-30)});
+                const double areaFb = areaB[static_cast<size_t>(e.first - pb.startFace)];
+                rows[static_cast<size_t>(fa)].push_back({e.first, e.second / std::max(areaA[static_cast<size_t>(ka)], 1e-30)});
+                rows[static_cast<size_t>(e.first)].push_back({fa, e.second / std::max(areaFb, 1e-30)});
+                if (rot) {
+                    rotAngRow[static_cast<size_t>(e.first)] = theta;   // B row: owner->neighbour is R(+theta)
+                    rotAxRow[static_cast<size_t>(e.first)] = ax;
+                }
             }
-            (void)areaA;
+            if (rot) { rotAngRow[static_cast<size_t>(fa)] = -theta; rotAxRow[static_cast<size_t>(fa)] = ax; }
         }
     }
-    // B rows may not sum exactly 1 (conservative sharing): renormalise every row to sum 1
+    // store area-normalised weights directly (no global renormalisation: missing
+    // coverage stays visible in the row sum instead of being hidden)
     m.amiRowPtr.assign(static_cast<size_t>(m.nFaces) + 1, 0);
     m.amiCol.clear();
     m.amiW.clear();
+    m.amiRotAxis.assign(static_cast<size_t>(m.nFaces), Vec3{0.0, 0.0, 0.0});
+    m.amiRotAngle.assign(static_cast<size_t>(m.nFaces), 0.0);
+    std::vector<double> rowCover;          // diagnostic: coverage per row (by face)
+    rowCover.assign(static_cast<size_t>(m.nFaces), 0.0);
     for (int f = 0; f < m.nFaces; ++f) {
         m.amiRowPtr[static_cast<size_t>(f)] = static_cast<int>(m.amiCol.size());
-        auto& r = rows[static_cast<size_t>(f)];
-        double s = 0.0;
-        for (const auto& e : r) s += e.second;
-        if (s <= 0.0) continue;
+        const auto& r = rows[static_cast<size_t>(f)];
+        double ssum = 0.0;
+        for (const auto& e : r) ssum += e.second;
+        rowCover[static_cast<size_t>(f)] = ssum;
         for (const auto& e : r) {
             m.amiCol.push_back(e.first);
-            m.amiW.push_back(static_cast<float>(e.second / s));
+            m.amiW.push_back(static_cast<float>(e.second));
         }
     }
     m.amiRowPtr[static_cast<size_t>(m.nFaces)] = static_cast<int>(m.amiCol.size());
+    m.amiRotAxis = rotAxRow;
+    m.amiRotAngle = rotAngRow;
 
     if (std::getenv("FVMCFD_AMI_DEBUG")) {
-        int nrows = 0, nempty = 0;
-        double worst = 0.0;
+        int nrows = 0, bad = 0;
+        double cmin = 1e300, cmax = -1e300;
         for (int f = 0; f < m.nFaces; ++f) {
             const int b = m.amiRowPtr[static_cast<size_t>(f)], e = m.amiRowPtr[static_cast<size_t>(f + 1)];
             if (e > b) {
                 ++nrows;
-                double rs = 0.0;
-                for (int k = b; k < e; ++k) rs += m.amiW[static_cast<size_t>(k)];
-                worst = std::max(worst, std::fabs(rs - 1.0));
+                const double c = rowCover[static_cast<size_t>(f)];
+                cmin = std::min(cmin, c); cmax = std::max(cmax, c);
+                if (std::fabs(c - 1.0) > 0.02) ++bad;
             }
         }
-        double wmin = 1e300, wmax = -1e300;
-        for (float wv : m.amiW) { wmin = std::min(wmin, static_cast<double>(wv)); wmax = std::max(wmax, static_cast<double>(wv)); }
-        std::printf("[ami] pairs=%d rows=%d (empty rows %d of total) entries=%d max|rowsum-1|=%.3g w=[%.4g,%.4g]\n",
-                    static_cast<int>(pairs.size()), nrows, static_cast<int>(m.nFaces) - nrows,
-                    static_cast<int>(m.amiW.size()), worst, wmin, wmax);
+        std::printf("[ami] rows=%d entries=%d coverage=[%.4f,%.4f] rows_outside_2%%=%d\n",
+                    nrows, static_cast<int>(m.amiW.size()), cmin, cmax, bad);
+    }
+    if (std::getenv("FVMCFD_AMI_FAIL_IF_PARTIAL")) {
+        for (int f = 0; f < m.nFaces; ++f) {
+            const int b = m.amiRowPtr[static_cast<size_t>(f)], e = m.amiRowPtr[static_cast<size_t>(f + 1)];
+            if (e > b && std::fabs(rowCover[static_cast<size_t>(f)] - 1.0) > 0.02)
+                fail(ctx, "cyclicAMI face " + std::to_string(f) + ": coverage " +
+                              std::to_string(rowCover[static_cast<size_t>(f)]) + " (partial overlap)");
+        }
     }
 }
 

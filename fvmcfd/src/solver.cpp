@@ -185,6 +185,7 @@ int mapNutBc(const std::string& raw)
     if (t == "nutuspaldingwallfunction") return BCN_SPALDING;
     if (t == "nutuwallfunction") return BCN_NUTU;
     if (t == "empty" || t == "calculated" || t == "zerogradient" || t == "fixedvalue") return BCN_NORMAL;
+    if (t == "cyclicami") return BCN_NORMAL;
     throw std::runtime_error("unsupported nut boundary condition type: '" + raw + "'");
 }
 
@@ -551,10 +552,11 @@ private:
     void rotateTo(double theta);
     void translateTo(double t);
     void updateRotDescriptors(double thetaMesh, double t);
-    void amiExchangeScalar(DBuf<float>& cellFld, DBuf<float>& inRef);
+    void amiExchangeScalar(DBuf<float>& cellFld, DBuf<float>& inRef, const int* bc, int amiCode);
     void amiExchangeVector(DBuf<float>& cellUx, DBuf<float>& cellUy, DBuf<float>& cellUz,
-                           DBuf<float>& irx, DBuf<float>& iry, DBuf<float>& irz);
-    void applyBcScalar(const int* bc, DBuf<float>& inRef, DBuf<float>& fld, DBuf<float>& fb,
+                           DBuf<float>& irx, DBuf<float>& iry, DBuf<float>& irz,
+                           const int* bc, int amiCode);
+    void applyBcScalar(DBuf<int>& bc, DBuf<float>& inRef, DBuf<float>& fld, DBuf<float>& fb,
                        DBuf<float>& vf, DBuf<float>& ref, DBuf<float>& phi);
     void applyBcP(DBuf<int>& bc, DBuf<float>& inRef, DBuf<float>& fld, DBuf<float>& fb,
                   DBuf<float>& vf, DBuf<float>& ref, DBuf<float>& Ux, DBuf<float>& Uy, DBuf<float>& Uz,
@@ -1233,7 +1235,7 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     {
         std::vector<float> pcv(nBF_, 0.0f), pcz(nBF_, 0.0f);
         for (int i = 0; i < nBF_; ++i) {
-            if (bc.typeP[i] == BCP_FIXED || bc.typeP[i] == BCP_FREESTREAM) pcv[i] = 1.0f;
+            if (bc.typeP[i] == BCP_FIXED || bc.typeP[i] == BCP_FREESTREAM || bc.typeP[i] == BCP_AMI) pcv[i] = 1.0f;
         }
         pcorrVf_.up(pcv);
         pcorrZero_.up(pcz);
@@ -1436,8 +1438,8 @@ void Simulation::refreshBcs(double)
     applyBcU(bcU_, inUx_, inUy_, inUz_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, phi_, ugx_, ugy_, ugz_, (comp_ ? rhof_.p : nullptr));
     applyBcP(bcP_, inP_, p_, pb_, vfP_, refP_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, static_cast<float>(rho_), (comp_ ? rhof_.p : nullptr));
     if (model_ == 1) {
-        applyBcScalar(bcK_.p, inK_, k_, kb_, vfK_, refK_, phi_);
-        applyBcScalar(bcOm_.p, inOm_, om_, omb_, vfOm_, refOm_, phi_);
+        applyBcScalar(bcK_, inK_, k_, kb_, vfK_, refK_, phi_);
+        applyBcScalar(bcOm_, inOm_, om_, omb_, vfOm_, refOm_, phi_);
     }
 }
 
@@ -1457,12 +1459,13 @@ void Simulation::lesUpdate()
 }
 
 
-void Simulation::amiExchangeScalar(DBuf<float>& cellFld, DBuf<float>& inRef)
+void Simulation::amiExchangeScalar(DBuf<float>& cellFld, DBuf<float>& inRef, const int* bc, int amiCode)
 {
     if (!amiOn_) return;
     std::vector<float> hc(static_cast<size_t>(nCells_)), href(static_cast<size_t>(nBF_));
     cellFld.dl(hc.data()); inRef.dl(href.data());
     for (int bf : amiBfs_) {
+        if (bc[bf] != amiCode) continue;
         const int f = nInt_ + bf;
         const int b = fc_.mesh.amiRowPtr[static_cast<size_t>(f)];
         const int e = fc_.mesh.amiRowPtr[static_cast<size_t>(f + 1)];
@@ -1481,7 +1484,8 @@ void Simulation::amiExchangeScalar(DBuf<float>& cellFld, DBuf<float>& inRef)
 }
 
 void Simulation::amiExchangeVector(DBuf<float>& cellUx, DBuf<float>& cellUy, DBuf<float>& cellUz,
-                                   DBuf<float>& irx, DBuf<float>& iry, DBuf<float>& irz)
+                                   DBuf<float>& irx, DBuf<float>& iry, DBuf<float>& irz,
+                                   const int* bc, int amiCode)
 {
     if (!amiOn_) return;
     std::vector<float> hx(static_cast<size_t>(nCells_)), hy(static_cast<size_t>(nCells_)), hz(static_cast<size_t>(nCells_));
@@ -1489,17 +1493,35 @@ void Simulation::amiExchangeVector(DBuf<float>& cellUx, DBuf<float>& cellUy, DBu
     cellUx.dl(hx.data()); cellUy.dl(hy.data()); cellUz.dl(hz.data());
     irx.dl(rx.data()); iry.dl(ry.data()); irz.dl(rz.data());
     for (int bf : amiBfs_) {
+        if (bc[bf] != amiCode) continue;
         const int f = nInt_ + bf;
         const int b = fc_.mesh.amiRowPtr[static_cast<size_t>(f)];
         const int e = fc_.mesh.amiRowPtr[static_cast<size_t>(f + 1)];
         double sx = 0.0, sy = 0.0, sz = 0.0;
+        // per-row rotation (owner frame <- neighbour frame) for rotational AMI
+        const double rang = fc_.mesh.amiRotAngle.empty() ? 0.0 : fc_.mesh.amiRotAngle[static_cast<size_t>(f)];
+        const Vec3& rax = fc_.mesh.amiRotAxis.empty() ? Vec3{0, 0, 0} : fc_.mesh.amiRotAxis[static_cast<size_t>(f)];
         for (int k = b; k < e; ++k) {
             const int tf = fc_.mesh.amiCol[static_cast<size_t>(k)];
             const int c = fc_.mesh.owner[static_cast<size_t>(tf)];
             const double w = static_cast<double>(fc_.mesh.amiW[static_cast<size_t>(k)]);
-            sx += w * hx[static_cast<size_t>(c)];
-            sy += w * hy[static_cast<size_t>(c)];
-            sz += w * hz[static_cast<size_t>(c)];
+            double vx = hx[static_cast<size_t>(c)], vy = hy[static_cast<size_t>(c)], vz = hz[static_cast<size_t>(c)];
+            if (rang != 0.0) {
+                const double len = std::sqrt(rax.x*rax.x + rax.y*rax.y + rax.z*rax.z);
+                if (len > 0.0) {
+                    const double kx = rax.x / len, ky = rax.y / len, kz = rax.z / len;
+                    const double ca = std::cos(rang), sa = std::sin(rang), omc = 1.0 - ca;
+                    const double kv = kx*vx + ky*vy + kz*vz;
+                    const double cx = ky*vz - kz*vy, cy = kz*vx - kx*vz, cz = kx*vy - ky*vx;
+                    const double nxv = vx*ca + cx*sa + kx*kv*omc;
+                    const double nyv = vy*ca + cy*sa + ky*kv*omc;
+                    const double nzv = vz*ca + cz*sa + kz*kv*omc;
+                    vx = nxv; vy = nyv; vz = nzv;
+                }
+            }
+            sx += w * vx;
+            sy += w * vy;
+            sz += w * vz;
         }
         const int cf = fc_.mesh.owner[static_cast<size_t>(f)];
         rx[static_cast<size_t>(bf)] = static_cast<float>(0.5 * hx[static_cast<size_t>(cf)] + 0.5 * sx);
@@ -1509,13 +1531,15 @@ void Simulation::amiExchangeVector(DBuf<float>& cellUx, DBuf<float>& cellUy, DBu
     irx.up(rx); iry.up(ry); irz.up(rz);
 }
 
-void Simulation::applyBcScalar(const int* bc, DBuf<float>& inRef, DBuf<float>& fld, DBuf<float>& fb,
+void Simulation::applyBcScalar(DBuf<int>& bc, DBuf<float>& inRef, DBuf<float>& fld, DBuf<float>& fb,
                                DBuf<float>& vf, DBuf<float>& ref, DBuf<float>& phi)
 {
-    launch_bc_scalar(G_, bc, inRef.p, fld.p, fb.p, vf.p, ref.p, phi.p);
+    launch_bc_scalar(G_, bc.p, inRef.p, fld.p, fb.p, vf.p, ref.p, phi.p);
     if (amiOn_) {
-        amiExchangeScalar(fld, inRef);
-        launch_bc_scalar(G_, bc, inRef.p, fld.p, fb.p, vf.p, ref.p, phi.p);
+        std::vector<int> hb(static_cast<size_t>(nBF_));
+        bc.dl(hb.data());
+        amiExchangeScalar(fld, inRef, hb.data(), BCS_AMI);
+        launch_bc_scalar(G_, bc.p, inRef.p, fld.p, fb.p, vf.p, ref.p, phi.p);
     }
 }
 
@@ -1525,7 +1549,9 @@ void Simulation::applyBcP(DBuf<int>& bc, DBuf<float>& inRef, DBuf<float>& fld, D
 {
     launch_bc_p(G_, bc.p, inRef.p, fld.p, fb.p, vf.p, ref.p, Ux.p, Uy.p, Uz.p, Ubx.p, Uby.p, Ubz.p, rho, rhoFace);
     if (amiOn_) {
-        amiExchangeScalar(fld, inRef);
+        std::vector<int> hb(static_cast<size_t>(nBF_));
+        bc.dl(hb.data());
+        amiExchangeScalar(fld, inRef, hb.data(), BCP_AMI);
         launch_bc_p(G_, bc.p, inRef.p, fld.p, fb.p, vf.p, ref.p, Ux.p, Uy.p, Uz.p, Ubx.p, Uby.p, Ubz.p, rho, rhoFace);
     }
 }
@@ -1540,7 +1566,9 @@ void Simulation::applyBcU(DBuf<int>& bc, DBuf<float>& inUx, DBuf<float>& inUy, D
     launch_bc_u(G_, bc.p, inUx.p, inUy.p, inUz.p, Ux.p, Uy.p, Uz.p, Ubx.p, Uby.p, Ubz.p,
                 vfU.p, rfx.p, rfy.p, rfz.p, phi.p, ugx.p, ugy.p, ugz.p, rhof);
     if (amiOn_) {
-        amiExchangeVector(Ux, Uy, Uz, inUx, inUy, inUz);
+        std::vector<int> hb(static_cast<size_t>(nBF_));
+        bc.dl(hb.data());
+        amiExchangeVector(Ux, Uy, Uz, inUx, inUy, inUz, hb.data(), BCU_AMI);
         launch_bc_u(G_, bc.p, inUx.p, inUy.p, inUz.p, Ux.p, Uy.p, Uz.p, Ubx.p, Uby.p, Ubz.p,
                     vfU.p, rfx.p, rfy.p, rfz.p, phi.p, ugx.p, ugy.p, ugz.p, rhof);
     }
@@ -1724,10 +1752,10 @@ void Simulation::turbulenceCorrect(bool finalOuter)
 
     if (model_ == 1) {
         // 1. gradients and wall-cell omega
-        applyBcScalar(bcK_.p, inK_, k_, kb_, vfK_, refK_, phi_);
-        applyBcScalar(bcOm_.p, inOm_, om_, omb_, vfOm_, refOm_, phi_);
+        applyBcScalar(bcK_, inK_, k_, kb_, vfK_, refK_, phi_);
+        applyBcScalar(bcOm_, inOm_, om_, omb_, vfOm_, refOm_, phi_);
         launch_omega_wall_cells(G_, bcOm_.p, k_.p, static_cast<float>(nu_), om_.p);
-        applyBcScalar(bcOm_.p, inOm_, om_, omb_, vfOm_, refOm_, phi_);
+        applyBcScalar(bcOm_, inOm_, om_, omb_, vfOm_, refOm_, phi_);
         launch_grad_scalar(G_, k_.p, kb_.p, gK_.p);
         launch_grad_scalar(G_, om_.p, omb_.p, gOm_.p);
 
@@ -1755,7 +1783,7 @@ void Simulation::turbulenceCorrect(bool finalOuter)
                                scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
         { LduSolveResult rOm = ldu_->bicgstab(scView_, om_.p, scRhs_.p, prm); lastOmResid_ = rOm.initialResidual; }
         launch_sst_bounds(G_, k_.p, om_.p, static_cast<float>(nu_), 1e-15f);
-        applyBcScalar(bcOm_.p, inOm_, om_, omb_, vfOm_, refOm_, phi_);
+        applyBcScalar(bcOm_, inOm_, om_, omb_, vfOm_, refOm_, phi_);
         launch_grad_scalar(G_, om_.p, omb_.p, gOm_.p);
 
         // 4. k equation (sources use updated omega)
@@ -1767,7 +1795,7 @@ void Simulation::turbulenceCorrect(bool finalOuter)
                                steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
         { LduSolveResult rK = ldu_->bicgstab(scView_, k_.p, scRhs_.p, prm); lastKResid_ = rK.initialResidual; }
         launch_sst_bounds(G_, k_.p, om_.p, static_cast<float>(nu_), 1e-15f);
-        applyBcScalar(bcK_.p, inK_, k_, kb_, vfK_, refK_, phi_);
+        applyBcScalar(bcK_, inK_, k_, kb_, vfK_, refK_, phi_);
         launch_grad_scalar(G_, k_.p, kb_.p, gK_.p);
         launch_grad_scalar(G_, om_.p, omb_.p, gOm_.p);
 
@@ -2535,8 +2563,8 @@ void Simulation::run()
     }
     applyBcP(bcP_, inP_, p_, pb_, vfP_, refP_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, static_cast<float>(rho_), (comp_ ? rhof_.p : nullptr));
     if (model_ == 1) {
-        applyBcScalar(bcK_.p, inK_, k_, kb_, vfK_, refK_, phi_);
-        applyBcScalar(bcOm_.p, inOm_, om_, omb_, vfOm_, refOm_, phi_);
+        applyBcScalar(bcK_, inK_, k_, kb_, vfK_, refK_, phi_);
+        applyBcScalar(bcOm_, inOm_, om_, omb_, vfOm_, refOm_, phi_);
     }
     gradientsAll(true);
     updateNu();
@@ -2665,7 +2693,7 @@ void Simulation::run()
         }
 
         if (haveT_) {
-            applyBcScalar(bcT_.p, inT_, T_, Tb_, vfT_, refT_, phi_);
+            applyBcScalar(bcT_, inT_, T_, Tb_, vfT_, refT_, phi_);
             launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
             GpuS sT = gpuS(T_, To_, To2_, Tb_, vfT_, refT_);
             if (comp_) launch_div_arr(nFaces_, phi_.p, rhof_.p, phiVol_.p);
@@ -2682,7 +2710,7 @@ void Simulation::run()
                                    static_cast<float>(dt_), backward_, steady_ ? relaxUe_ : 1.0f, steady_ ? 1 : 0,
                                    scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
             { LduSolveResult rT = ldu_->bicgstab(scView_, T_.p, scRhs_.p, prmT); lastTResid_ = rT.initialResidual; }
-            applyBcScalar(bcT_.p, inT_, T_, Tb_, vfT_, refT_, phi_);
+            applyBcScalar(bcT_, inT_, T_, Tb_, vfT_, refT_, phi_);
             launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
         }
 
