@@ -751,32 +751,52 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
     }
     if (!porSpec_.empty()) { porSpecD_.up(porSpec_); porSelD_.up(porSel_); }
     fan_ = fc.fan;
-    for (auto& fs : fan_) {
-        const double an = std::sqrt(fs.axis.x * fs.axis.x + fs.axis.y * fs.axis.y + fs.axis.z * fs.axis.z);
-        if (an > 0.0) { fs.axis.x /= an; fs.axis.y /= an; fs.axis.z /= an; }
-        std::vector<int> cells; double vb = 0.0;
-        const std::vector<int>* zc = zoneCells(fs.cellZone);
-        if (zc) {
-            for (int c : *zc) if (c >= 0 && c < nCells_) { cells.push_back(c); vb += mg_.cellVolume[c]; }
-        } else {
-            for (int ii = 0; ii < nCells_; ++ii) {
-                const Vec3& c = mg_.cellCentre[ii];
-                if (c.x >= fs.boxMin.x && c.x <= fs.boxMax.x && c.y >= fs.boxMin.y && c.y <= fs.boxMax.y &&
-                    c.z >= fs.boxMin.z && c.z <= fs.boxMax.z) { cells.push_back(ii); vb += mg_.cellVolume[ii]; }
+    {
+        std::vector<FanSourceSettings> fanActive;
+        for (auto& fs : fan_) {
+            const double an = std::sqrt(fs.axis.x * fs.axis.x + fs.axis.y * fs.axis.y + fs.axis.z * fs.axis.z);
+            if (an > 0.0) { fs.axis.x /= an; fs.axis.y /= an; fs.axis.z /= an; }
+            std::vector<int> cells; double vb = 0.0;
+            const std::vector<int>* zc = zoneCells(fs.cellZone);
+            if (zc) {
+                for (int c : *zc) if (c >= 0 && c < nCells_) { cells.push_back(c); vb += mg_.cellVolume[c]; }
+            } else {
+                for (int ii = 0; ii < nCells_; ++ii) {
+                    const Vec3& c = mg_.cellCentre[ii];
+                    if (c.x >= fs.boxMin.x && c.x <= fs.boxMax.x && c.y >= fs.boxMin.y && c.y <= fs.boxMax.y &&
+                        c.z >= fs.boxMin.z && c.z <= fs.boxMax.z) { cells.push_back(ii); vb += mg_.cellVolume[ii]; }
+                }
             }
+            if (fs.isJump) {
+                // porous jump: thin band thickness h = V_box / area, mapped to an implicit
+                // Darcy-Forchheimer porous sink with d' = d/h, f' = f/h.
+                if (vb <= 0.0 || fs.area <= 0.0) continue;
+                const double h = vb / fs.area;
+                const float dd[8] = {static_cast<float>(fs.boxMin.x), static_cast<float>(fs.boxMin.y), static_cast<float>(fs.boxMin.z),
+                                     static_cast<float>(fs.boxMax.x), static_cast<float>(fs.boxMax.y), static_cast<float>(fs.boxMax.z),
+                                     static_cast<float>(fs.d / h), static_cast<float>(fs.f / h)};
+                const size_t pidx = porSpec_.size() / 8;
+                porSpec_.insert(porSpec_.end(), dd, dd + 8);
+                porSel_.insert(porSel_.end(), (size_t)nCells_, 0);
+                for (int c : cells) porSel_[pidx * (size_t)nCells_ + (size_t)c] = 1;
+                continue;
+            }
+            fanActive.push_back(fs);
+            fanCells_.push_back(cells); fanVbox_.push_back(vb);
         }
-        fanCells_.push_back(cells); fanVbox_.push_back(vb);
-    }
-    if (!fan_.empty()) {
-        fanSpec_.assign(9 * fan_.size(), 0.0f);
-        fanSel_.assign((size_t)fan_.size() * (size_t)nCells_, 0);
-        for (size_t k = 0; k < fan_.size(); ++k) {
-            float* q = &fanSpec_[9 * k];
-            q[0] = static_cast<float>(fan_[k].boxMin.x); q[1] = static_cast<float>(fan_[k].boxMin.y); q[2] = static_cast<float>(fan_[k].boxMin.z);
-            q[3] = static_cast<float>(fan_[k].boxMax.x); q[4] = static_cast<float>(fan_[k].boxMax.y); q[5] = static_cast<float>(fan_[k].boxMax.z);
-            for (int c : fanCells_[k]) fanSel_[k * (size_t)nCells_ + (size_t)c] = 1;
+        fan_ = fanActive;
+        if (!fan_.empty()) {
+            fanSpec_.assign(9 * fan_.size(), 0.0f);
+            fanSel_.assign((size_t)fan_.size() * (size_t)nCells_, 0);
+            for (size_t k = 0; k < fan_.size(); ++k) {
+                float* q = &fanSpec_[9 * k];
+                q[0] = static_cast<float>(fan_[k].boxMin.x); q[1] = static_cast<float>(fan_[k].boxMin.y); q[2] = static_cast<float>(fan_[k].boxMin.z);
+                q[3] = static_cast<float>(fan_[k].boxMax.x); q[4] = static_cast<float>(fan_[k].boxMax.y); q[5] = static_cast<float>(fan_[k].boxMax.z);
+                for (int c : fanCells_[k]) fanSel_[k * (size_t)nCells_ + (size_t)c] = 1;
+            }
+            fanSpecD_.up(fanSpec_); fanSelD_.up(fanSel_);
         }
-        fanSpecD_.up(fanSpec_); fanSelD_.up(fanSel_);
+        if (!porSpec_.empty()) { porSpecD_.up(porSpec_); porSelD_.up(porSel_); }
     }
     if (opt.uInf >= 0.0) force_.magUInf = opt.uInf;
 
@@ -1242,8 +1262,11 @@ void Simulation::momentumSolve(bool finalOuter)
             for (int c : fanCells_[k])
                 sum += (hx[c] * fs.axis.x + hy[c] * fs.axis.y + hz[c] * fs.axis.z) * mg_.cellVolume[c];
             const double Vb = fanVbox_[k];
-            const double Q = (Vb > 0.0) ? fs.area * (sum / Vb) : 0.0;
-            const double dp = fs.dp0 + fs.dp1 * Q + fs.dp2 * Q * Q;
+            const double Un = (Vb > 0.0) ? (sum / Vb) : 0.0;
+            const double Q = fs.area * Un;
+            const double dp = fs.isJump
+                ? -(static_cast<double>(rho_ * nu_) * fs.d + 0.5 * rho_ * fs.f * std::fabs(Un)) * Un
+                : (fs.dp0 + fs.dp1 * Q + fs.dp2 * Q * Q);
             const double fd = (Vb > 0.0) ? dp * fs.area / Vb : 0.0;
             float* q = &fanSpec_[9 * k];
             q[6] = static_cast<float>(fd * fs.axis.x);

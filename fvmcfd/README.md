@@ -88,7 +88,8 @@ fan1
 }
 ```
 每步在盒内按体积平均法向速度 U_n 求 Q = area*U_n，再求 Δp，力密度 = Δp*area/V_box 沿 axis 加到 RHS。测试：稳态 cavity 中央盒 axis=x、area=.01、dp0=1Pa → Umax 0.888→2.62、mean 0.152→0.608。
-待做：porous jump（薄面/挡板）。
+**porousJumpSource 已加**（薄带阻力，隐式）：`type porousJumpSource; boxMin/boxMax（薄带，法向=axis）; axis; area; d [1/m]; f [1/m]`。
+按 h = V_box/area 折成隐式 Darcy-Forchheimer 汇：`d'=d/h, f'=f/h` 加到动量对角（和 porousSource 同一路径），而不是显式力（显式会振荡）。测试：cavity 薄带 x=0.50–0.53、area=0.01、d=1000 → residualControl 19 步达标，Umax 0.888→0.815。
 
 
 **cellZones 选区（2026-12-24）**：`foam_io` 读 `constant/polyMesh/cellZones`（cellLabels 列表，格式同 OpenFOAM）；`momentumSource/porousSource/fanSource` 都支持 `cellZone <name>;` 替代 box。选区以 per-source per-cell mask（int，nSrc×nCells）送 GPU kernel（`launch_momentum_source_sel` / `launch_porous_source_sel`）。测试：cavity 写 cellZones all=1024 格 + momentumSource cellZone all force (0 1 0) → Umax 1.015、mean 0.445（box 版同盒结果逐位一致：25.3046/7.2692）。

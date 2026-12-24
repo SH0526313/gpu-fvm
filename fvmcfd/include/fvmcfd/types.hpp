@@ -198,6 +198,8 @@ struct FanSourceSettings {
     double area = 0.0;                 // fan cross-section [m2]
     double dp0 = 0.0, dp1 = 0.0, dp2 = 0.0;   // dp(Q) = dp0 + dp1*Q + dp2*Q^2  [Pa], Q [m3/s]
     std::string cellZone;
+    bool isJump = false;   // porousJumpSource: dp = (mu*d + 0.5*rho*f*|Un|)*Un
+    double d = 0.0, f = 0.0;
 };
 
 struct FoamCase {

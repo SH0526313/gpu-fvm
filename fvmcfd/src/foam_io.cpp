@@ -1484,8 +1484,9 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
                 if (const DictNode* v = find_exact(n.sub, "f")) ps.f = node_scalar(*v, ctx);
                 c.porous.push_back(ps);
             }
-            if (s.type == "fanSource") {
+            if (s.type == "fanSource" || s.type == "porousJumpSource") {
                 FanSourceSettings fs; fs.name = n.key;
+                fs.isJump = (s.type == "porousJumpSource");
                 if (const DictNode* v = find_exact(n.sub, "cellZone")) fs.cellZone = node_word(*v, ctx);
                 if (const DictNode* v = find_exact(n.sub, "boxMin")) fs.boxMin = node_vec3(*v, ctx);
                 if (const DictNode* v = find_exact(n.sub, "boxMax")) fs.boxMax = node_vec3(*v, ctx);
@@ -1494,6 +1495,8 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
                 if (const DictNode* v = find_exact(n.sub, "dp0")) fs.dp0 = node_scalar(*v, ctx);
                 if (const DictNode* v = find_exact(n.sub, "dp1")) fs.dp1 = node_scalar(*v, ctx);
                 if (const DictNode* v = find_exact(n.sub, "dp2")) fs.dp2 = node_scalar(*v, ctx);
+                if (const DictNode* v = find_exact(n.sub, "d")) fs.d = node_scalar(*v, ctx);
+                if (const DictNode* v = find_exact(n.sub, "f")) fs.f = node_scalar(*v, ctx);
                 c.fan.push_back(fs);
             }
         }
