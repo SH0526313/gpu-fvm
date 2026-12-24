@@ -330,6 +330,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **喷管几何隔离试验（2026-12-25）**：① 用同一生成器造**等截面**网格 `nozzle_gentle_flat`（同 BC：U=1、p 线性 500→0、slip、transonic yes）：20 步 **finite**；② 曲壁喷管 `nozzle_gentle` 同条件 20 步 **NaN** → 触发点在**曲壁/变截面几何**。③ 网格非正交角：曲壁 max 16.4° / mean 5.5°，等截面 0°。④ 加 `FVMCFD_ZERO_NONORTH=1` 把 G.nonOrth(=K) 清零后曲壁喷管仍 NaN → 不是显式非正交修正项。⑤ 去掉 T（不可压）在同一曲壁网格上跑 20 步 finite → 是 **comp_ 离散在曲壁网格上的问题**（不可压无碍）。13 项 check 仍全 PASS。
 
+
+**喷管隔离续（2026-12-25）**：① 把 `nozzle_gentle` 的 transonic 关掉（nozzle_gentle_notr）20 步仍 NaN → 曲壁 comp_ 失稳与 transonic 项无关，是 comp_ 在曲壁网格本身的问题（不可压同网格 finite；等截面 comp_ finite）。② 对照 flat duct verbose：U 1→1.17→1.40（合理）；curved：U 1→1.48→1.79→2.38（加速偏快，随后崩）。③ 读了 OF12 correctPressure 的前半：`rhorAUf = interpolate(rho*rAU)`（我们 rAUeff_=rho*rAU 逐 cell 再按 w 插值 → 一致）；`rhof=interpolate(rho)`；OF 还有我们**没有**的 `constrainHbyA` / `constrainPressure` / `constrainPhid`（边界通量一致性约束），列为嫌疑。
+
 ## 3. 命令行
 
 ```
