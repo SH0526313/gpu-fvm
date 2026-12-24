@@ -175,6 +175,8 @@ void launch_pressure_assemble(const GpuGeom& G, const float* rAU, const float* p
                               const float* T, float Rgas, const float* pOld, float dt,
                               const float* phid, float pAbs);
 void launch_pin_pressure(float* diag, float* rhs, int refCell, float refValue);
+void launch_disp_laplace_assemble(const GpuGeom& G, const float* vfB, const float* refB,
+                                  float* diag, float* upper, float* lower, float* rhs);
 void launch_mesh_velocity_disp(const GpuGeom& G, const float* cfOldX, const float* cfOldY, const float* cfOldZ,
                                float dt, float* phiG, float* ugx, float* ugy, float* ugz);
 void launch_transonic_phid(const GpuGeom& G, const float* phiVolH, const float* T, float Rgas, float* phid);

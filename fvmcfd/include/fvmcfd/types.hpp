@@ -135,6 +135,7 @@ struct MotionSettings {
     Vec3 deformDir{1.0, 0.0, 0.0};
     // inverseDistance motion solver: displacement prescribed on moving patches by a table
     bool inverseDistance = false;
+    bool displacementLaplacian = false;   // same input fields as inverseDistance
     std::vector<std::string> idMovingPatches;
     std::vector<double> idTimes;
     std::vector<double> idVals;   // 3 components per time entry

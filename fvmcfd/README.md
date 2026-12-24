@@ -297,6 +297,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **transonic 数值 A/B（2026-12-25）**：加 `FVMCFD_PMAT_DEBUG=1` 在 pressure assemble 后打印矩阵校验和（sumDiag / sumRhs / sumUpper / sumLower / sum|U−L|）。comp_duct 第 1 步对比：base `sumDiag=1.39753 sumRhs=0.000478164 sumUpper=-0.680245 sumLower=-0.680245 sum|U-L|=0` vs transonic `sumDiag=1.39754 sumRhs=0.000478161 sumUpper=-0.680245 sumLower=-0.680262 sum|U-L|=1.7e−5` → 低马赫下两套矩阵几乎完全一致 ✓；1 步 p max：base 0.1845 / transonic 0.1846（PCG 版）✓。说明 transonic 组装在低马赫极限正确；之前 bicgstab 版 p=0.22 的偏差仍未解释。
 
+
+**displacementLaplacian 动网格 solver（2026-12-25）**：`dynamicMeshDict` subdict `displacementLaplacian { movingPatches (...); displacement table ((t (x y z)) ...); }`（语法同 inverseDistance）。每步对 3 个分量解 `laplacian(1, d)=0`（`k_disp_laplace_assemble`：内部 a=magSf·delta；边界 Dirichlet=表值 on moving patches、其余 patch 0、empty vf=0；ldu pcg maxIter 500, tol 1e−9）→ 单元位移按 owner/neighbour 平均到点 → `applyDeformedPoints`（共用 MeshGeom/volSrc/meshVelocity）；互斥守卫同 inverseDistance。验：新 `cases/dlap_cavity` 20 步 finite、p maxdiff 0.0516 vs 静态基线（运动生效，与 invdist 0.3246 不同 → 求解器不同）；`check_deform.py` 加入该检查；全套 12 项 check PASS。
+
 ## 3. 命令行
 
 ```

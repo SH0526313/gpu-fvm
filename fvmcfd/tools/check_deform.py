@@ -52,7 +52,17 @@ def main():
         md3 = max(abs(a - b) for a, b in zip(p3, p2))
         good3 = finite3 and md3 > 0.05
         print(("PASS" if good3 else "FAIL"), "invdist_cavity 20 steps: finite=%s max|dp| vs base=%.4g (motion active)" % (finite3, md3))
-        sys.exit(0 if (ok and good3) else 1)
+
+        # displacementLaplacian motion solver: laplacian(1, disp)=0 with Dirichlet moving patch
+        d4 = run(exe, os.path.join(root, "cases", "dlap_cavity"), 20, os.path.join(td, "dlap"))
+        p4 = last_p(d4)
+        if not p4 or len(p4) != len(p2):
+            print("FAIL dlap_cavity: field read failed"); sys.exit(1)
+        finite4 = all(math.isfinite(x) for x in p4)
+        md4 = max(abs(a - b) for a, b in zip(p4, p2))
+        good4 = finite4 and md4 > 0.01
+        print(("PASS" if good4 else "FAIL"), "dlap_cavity 20 steps: finite=%s max|dp| vs base=%.4g (motion active)" % (finite4, md4))
+        sys.exit(0 if (ok and good3 and good4) else 1)
 
 if __name__ == "__main__":
     main()

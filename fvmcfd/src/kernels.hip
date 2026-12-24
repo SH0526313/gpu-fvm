@@ -1534,7 +1534,7 @@ __global__ void k_transonic_phid(GpuGeom G, const float* phiVolH, const float* T
         psi = w * pso + (1.0f - w) * psn;
     } else {
         const int P = G.owner[f];
-        psi = 1.0f / (Rgas * fmaxf(T[P], 1e-6f));
+        psi = 1.0f / (Rgas * fmaxf(T[P], 1e-6f));   // matches k_face_rho boundary (owner cell)
     }
     phid[f] = psi * phiVolH[f];
 }
@@ -1587,6 +1587,38 @@ void launch_mesh_velocity_disp(const GpuGeom& G, const float* cfOldX, const floa
                                float dt, float* phiG, float* ugx, float* ugy, float* ugz)
 {
     k_mesh_velocity_disp<<<gridFor(G.nFaces), kBlock>>>(G, cfOldX, cfOldY, cfOldZ, dt, phiG, ugx, ugy, ugz);
+}
+
+__global__ void k_disp_laplace_assemble(GpuGeom G, const float* vfB, const float* refB,
+                                        float* diag, float* upper, float* lower, float* rhs)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    float d = 0.0f, r = 0.0f;
+    for (int idx = G.cfStart[P]; idx < G.cfStart[P + 1]; ++idx) {
+        const int f = G.cfFaces[idx];
+        if (G.mask[f] == 0.0f) continue;
+        if (f < G.nIntFaces) {
+            const int o = G.owner[f], nb = G.neighbour[f];
+            const bool isOwn = (o == P);
+            const float a = G.magSf[f] * G.delta[f];
+            d += a;
+            if (isOwn) upper[f] = -a; else lower[f] = -a;
+        } else {
+            const int bf = (int)(f - G.nIntFaces);
+            const float a = G.magSf[f] * G.delta[f] * vfB[bf];
+            d += a;
+            r += a * refB[bf];
+        }
+    }
+    diag[P] = d;
+    rhs[P] = r;
+}
+
+void launch_disp_laplace_assemble(const GpuGeom& G, const float* vfB, const float* refB,
+                                  float* diag, float* upper, float* lower, float* rhs)
+{
+    k_disp_laplace_assemble<<<gridFor(G.nCells), kBlock>>>(G, vfB, refB, diag, upper, lower, rhs);
 }
 
 void launch_pin_pressure(float* diag, float* rhs, int refCell, float refValue)

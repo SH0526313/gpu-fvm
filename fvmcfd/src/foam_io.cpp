@@ -2072,6 +2072,41 @@ void read_motion_settings(FoamCase& c, const std::string& constant_dir)
         }
     }
     for (const DictNode& n : d) {
+        if (n.isDict && n.key == "displacementLaplacian") {
+            c.motion.enabled = true;
+            c.motion.displacementLaplacian = true;
+            const DictNode* mp = find_exact(n.sub, "movingPatches");
+            if (!mp) fail(path, "displacementLaplacian: missing movingPatches");
+            c.motion.idMovingPatches = node_word_list(*mp, path);
+            const DictNode* disp = find_exact(n.sub, "displacement");
+            if (!disp) fail(path, "displacementLaplacian: missing displacement");
+            const auto& tk = disp->toks;
+            size_t i = 0;
+            if (i < tk.size() && tk[i] == "table") ++i;
+            while (i < tk.size() && tk[i] != "(") ++i;
+            ++i;
+            bool ok = true;
+            try {
+                while (i < tk.size() && tk[i] == "(") {
+                    ++i;
+                    const double t0 = std::stod(tk[i++]);
+                    if (!c.motion.idTimes.empty() && t0 <= c.motion.idTimes.back()) { ok = false; break; }
+                    if (i >= tk.size() || tk[i] != "(") { ok = false; break; }
+                    ++i;
+                    const double vx = std::stod(tk[i++]);
+                    const double vy = std::stod(tk[i++]);
+                    const double vz = std::stod(tk[i++]);
+                    if (i < tk.size() && tk[i] == ")") ++i;
+                    c.motion.idTimes.push_back(t0);
+                    c.motion.idVals.push_back(vx); c.motion.idVals.push_back(vy); c.motion.idVals.push_back(vz);
+                    if (i < tk.size() && tk[i] == ")") ++i;
+                    while (i < tk.size() && tk[i] == ",") ++i;
+                }
+            } catch (...) { ok = false; }
+            if (!ok || c.motion.idTimes.empty())
+                fail(path, "displacementLaplacian: bad displacement table (expect table ((t (x y z)) ...))");
+            return;
+        }
         if (n.isDict && n.key == "inverseDistance") {
             c.motion.enabled = true;
             c.motion.inverseDistance = true;

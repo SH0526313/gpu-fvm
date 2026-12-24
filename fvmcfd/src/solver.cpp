@@ -545,6 +545,11 @@ private:
     PolyMesh deformMesh_;
     std::vector<Vec3> deformBasePoints_;
     DBuf<float> cfPreX_, cfPreY_, cfPreZ_;
+    bool dispLaplaceMotion_ = false;
+    std::vector<char> dlBcKind_;          // per boundary face: 0 empty, 1 fixed zero, 2 moving patch
+    std::vector<float> dlVf_, dlRef_;
+    DBuf<float> dlVfD_, dlRefD_, dispTmp_;
+    std::vector<double> dlsDisp_;         // 3*nCells cell displacement (host)
     bool inverseDistanceMotion_ = false;
     std::vector<int> idMovingPatchIds_;
     std::vector<int> idMoveFaces_;
@@ -634,6 +639,7 @@ private:
     void translateTo(double t);
     void deformTo(double t);
     void inverseDistanceTo(double t);
+    void displacementLaplacianTo(double t);
     void applyDeformedPoints();
     void updateRotDescriptors(double thetaMesh, double t);
     void amiConservePhi();
@@ -1022,6 +1028,39 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
         deformAmp_ = fc.motion.deformAmp; deformOmega_ = fc.motion.deformOmega; deformDir_ = fc.motion.deformDir;
         inverseDistanceMotion_ = fc.motion.inverseDistance;
         idTimes_ = fc.motion.idTimes; idVals_ = fc.motion.idVals;
+        dispLaplaceMotion_ = fc.motion.displacementLaplacian;
+        if (dispLaplaceMotion_) {
+            deformMesh_ = fc.mesh;
+            deformBasePoints_ = fc.mesh.points;
+            const auto& mm = fc.mesh;
+            dlBcKind_.assign(static_cast<size_t>(nFaces_ - nInt_), 0);
+            std::vector<int> moveIds;
+            for (const auto& mn : fc.motion.idMovingPatches) {
+                int pid = -1;
+                for (size_t pi = 0; pi < mm.patches.size(); ++pi)
+                    if (mm.patches[pi].name == mn) { pid = static_cast<int>(pi); break; }
+                if (pid < 0) throw std::runtime_error("displacementLaplacian: moving patch '" + mn + "' not found");
+                moveIds.push_back(pid);
+            }
+            for (size_t pi = 0; pi < mm.patches.size(); ++pi) {
+                const auto& P = mm.patches[pi];
+                bool isMove = false;
+                for (int idp : moveIds) if (idp == static_cast<int>(pi)) isMove = true;
+                const bool isEmpty = (lowerStr(P.type) == "empty");
+                for (int f = P.startFace; f < P.startFace + P.nFaces; ++f) {
+                    const int bf = f - nInt_;
+                    dlBcKind_[static_cast<size_t>(bf)] = isMove ? 2 : (isEmpty ? 0 : 1);
+                }
+            }
+            dlVf_.assign(static_cast<size_t>(nFaces_ - nInt_), 0.0f);
+            dlRef_.assign(static_cast<size_t>(nFaces_ - nInt_), 0.0f);
+            for (size_t bf = 0; bf < dlBcKind_.size(); ++bf)
+                dlVf_[bf] = (dlBcKind_[bf] == 0) ? 0.0f : 1.0f;
+            dlVfD_.up(dlVf_);
+            dlRefD_.up(dlRef_);
+            dispTmp_.alloc(static_cast<size_t>(nCells_), true);
+            dlsDisp_.assign(static_cast<size_t>(3 * nCells_), 0.0);
+        }
         if (deformMotion_) { deformMesh_ = fc.mesh; deformBasePoints_ = fc.mesh.points; }
         if (inverseDistanceMotion_) {
             deformMesh_ = fc.mesh;
@@ -1071,11 +1110,11 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
                 if (sum > 0.0) for (size_t kf = 0; kf < nmv; ++kf) idWeights_[ip * nmv + kf] /= sum;
             }
         }
-        if ((deformMotion_ || inverseDistanceMotion_) && (!fc.mesh.faceRotAngle.empty() || !fc.mesh.amiRowPtr.empty()))
+        if ((deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_) && (!fc.mesh.faceRotAngle.empty() || !fc.mesh.amiRowPtr.empty()))
             throw std::runtime_error("deformation motion is not supported together with rotational cyclic or cyclicAMI");
-        if ((deformMotion_ || inverseDistanceMotion_) && !fc.mesh.faceShift.empty())
+        if ((deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_) && !fc.mesh.faceShift.empty())
             throw std::runtime_error("deformation motion is not supported together with translational cyclic (faceShift)");
-        if (deformMotion_ || inverseDistanceMotion_) {
+        if (deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_) {
             for (const auto& pd2 : fc.mesh.patches) { (void)pd2; }
             for (size_t pi2 = 0; pi2 < fc_.U.bc.size(); ++pi2)
                 if (lowerStr(fc_.U.bc[pi2].type) == "flowrateinletvelocity")
@@ -1400,7 +1439,7 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     }
     if (fc_.haveThermo) rhoThermo_.alloc(nCells_, true);
     comp_ = fc_.haveThermo && haveT_;
-    if ((deformMotion_ || inverseDistanceMotion_) && comp_ && !steady_) throw std::runtime_error("compressible transient + mesh deformation is not supported (ddt volume terms)");
+    if ((deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_) && comp_ && !steady_) throw std::runtime_error("compressible transient + mesh deformation is not supported (ddt volume terms)");
     transonic_ = comp_ && fc_.pimple.transonic;
     if (comp_) { muEff_.alloc(nCells_, true); muB_.alloc(nBF_, true); rAUeff_.alloc(nCells_, true); rhof_.alloc(nFaces_, true); rhoOld_.alloc(nCells_, true); pSrc_.alloc(nCells_, true); pOld_.alloc(nCells_, true); pWorkSrc_.alloc(nCells_, true); phiVol_.alloc(nFaces_, true); }
 
@@ -1550,6 +1589,67 @@ void Simulation::inverseDistanceTo(double t)
     applyDeformedPoints();
 }
 
+void Simulation::displacementLaplacianTo(double t)
+{
+    if (!dispLaplaceMotion_) return;
+    double dv[3] = {0.0, 0.0, 0.0};
+    const size_t nt = idTimes_.size();
+    if (nt > 0) {
+        if (t <= idTimes_[0]) { for (int c = 0; c < 3; ++c) dv[c] = idVals_[c]; }
+        else if (t >= idTimes_[nt - 1]) { for (int c = 0; c < 3; ++c) dv[c] = idVals_[(nt - 1) * 3 + c]; }
+        else {
+            size_t k = 0;
+            while (k + 1 < nt && idTimes_[k + 1] < t) ++k;
+            const double t0 = idTimes_[k], t1 = idTimes_[k + 1];
+            const double a = (t - t0) / std::max(t1 - t0, 1e-30);
+            for (int c = 0; c < 3; ++c) {
+                const double v0 = idVals_[k * 3 + c], v1 = idVals_[(k + 1) * 3 + c];
+                dv[c] = v0 + a * (v1 - v0);
+            }
+        }
+    }
+    // solve laplacian(1, disp_comp) = 0 with Dirichlet moving-patch value / fixed zero elsewhere
+    for (int comp = 0; comp < 3; ++comp) {
+        for (size_t bf = 0; bf < dlBcKind_.size(); ++bf)
+            dlRef_[bf] = (dlBcKind_[bf] == 2) ? static_cast<float>(dv[comp]) : 0.0f;
+        dlRefD_.up(dlRef_);
+        launch_disp_laplace_assemble(G_, dlVfD_.p, dlRefD_.p, pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p);
+        launch_fill(dispTmp_.p, 0.0f, nCells_);
+        LduSolverParams prm;
+        prm.maxIter = std::max(500, opt_.maxIterP);
+        prm.tolerance = 1e-9;
+        prm.relTol = 1e-8;
+        ldu_->pcg(pView_, dispTmp_.p, pRhs_.p, prm);
+        std::vector<float> hc(static_cast<size_t>(nCells_));
+        dispTmp_.dl(hc.data());
+        for (int c = 0; c < nCells_; ++c) dlsDisp_[static_cast<size_t>(comp * nCells_ + c)] = hc[static_cast<size_t>(c)];
+    }
+    // interpolate cell displacement to points: average of adjacent cells (owner/neighbour)
+    const PolyMesh& mm = deformMesh_;
+    const size_t npts = deformBasePoints_.size();
+    std::vector<double> acc(3 * npts, 0.0), cnt(npts, 0.0);
+    for (int f = 0; f < nFaces_; ++f) {
+        const int o = mm.owner[static_cast<size_t>(f)];
+        const bool internal = (f < nInt_);
+        const int nb = internal ? mm.neighbour[static_cast<size_t>(f)] : -1;
+        for (int j = mm.faceStart[static_cast<size_t>(f)]; j < mm.faceStart[static_cast<size_t>(f) + 1]; ++j) {
+            const int v = mm.faceVerts[static_cast<size_t>(j)];
+            for (int c = 0; c < 3; ++c) {
+                double val = dlsDisp_[static_cast<size_t>(c * nCells_ + o)];
+                if (internal) val = 0.5 * (val + dlsDisp_[static_cast<size_t>(c * nCells_ + nb)]);
+                acc[static_cast<size_t>(c * npts + v)] += val;
+            }
+            cnt[static_cast<size_t>(v)] += 1.0;
+        }
+    }
+    for (size_t ip = 0; ip < npts; ++ip) {
+        const double inv = cnt[ip] > 0.0 ? 1.0 / cnt[ip] : 0.0;
+        Vec3 d{acc[ip] * inv, acc[npts + ip] * inv, acc[2 * npts + ip] * inv};
+        deformMesh_.points[ip] = deformBasePoints_[ip] + d;
+    }
+    applyDeformedPoints();
+}
+
 void Simulation::applyDeformedPoints()
 {
     MeshGeom g = computeMeshGeom(deformMesh_);
@@ -1642,7 +1742,7 @@ void Simulation::updateRotDescriptors(double thetaMesh, double t)
 
 void Simulation::meshVelocity(double t, double thetaPrev)
 {
-    if (deformMotion_ || inverseDistanceMotion_) {
+    if (deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_) {
         G_ = buildGeomView();
         launch_mesh_velocity_disp(G_, cfPreX_.p, cfPreY_.p, cfPreZ_.p, static_cast<float>(dt_),
                                   phiG_.p, ugx_.p, ugy_.p, ugz_.p);
@@ -2073,7 +2173,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     for (int no = 0; no <= nNonOrthe_; ++no) {
     launch_pressure_assemble(G_, comp_ ? rAUeff_.p : rAU_.p, phiHbyA_.p, vfP_.p, refP_.p, gP_.p,
                              pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p,
-                             (comp_ && !steady_) ? pSrc_.p : ((deformMotion_ || inverseDistanceMotion_) ? volSrc_.p : nullptr),
+                             (comp_ && !steady_) ? pSrc_.p : ((deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_) ? volSrc_.p : nullptr),
                              (comp_ && !steady_) ? T_.p : nullptr, static_cast<float>(fc_.Rgas), pOld_.p,
                              static_cast<float>(dt_), transonic_ ? phid_.p : nullptr,
                              transonic_ ? static_cast<float>(fc_.pAbs) : 0.0f);
@@ -2948,15 +3048,17 @@ void Simulation::run()
     const double theta0 = motion_.angleAt(startTime_);
     prevTheta_ = theta0;
     if (motion_.enabled) {
-        if (deformMotion_ || inverseDistanceMotion_) {
+        if (deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_) {
             cfPreX_.alloc(nFaces_, false); cfPreY_.alloc(nFaces_, false); cfPreZ_.alloc(nFaces_, false);
-            if (deformMotion_) deformTo(startTime_); else inverseDistanceTo(startTime_);
+            if (deformMotion_) deformTo(startTime_);
+            else if (inverseDistanceMotion_) inverseDistanceTo(startTime_);
+            else displacementLaplacianTo(startTime_);
             launch_copy(cfx_.p, cfPreX_.p, nFaces_);
             launch_copy(cfy_.p, cfPreY_.p, nFaces_);
             launch_copy(cfz_.p, cfPreZ_.p, nFaces_);
         } else rotateTo(theta0);
     }
-    if (motion_.enabled && haveFaceRot_ && !deformMotion_ && !inverseDistanceMotion_) updateRotDescriptors(theta0, startTime_);
+    if (motion_.enabled && haveFaceRot_ && !deformMotion_ && !inverseDistanceMotion_ && !dispLaplaceMotion_) updateRotDescriptors(theta0, startTime_);
     // Restart: reconstruct the mesh flux of the PREVIOUS time step (average angle velocity
     // over [startTime-dt, startTime], evaluated on the startTime geometry) so that the
     // ddtCorr flux of the first restarted step matches a continuous run.
@@ -3077,18 +3179,20 @@ void Simulation::run()
         // --- mesh motion to tNew ---
         if (motion_.enabled) {
             const double thetaNew = motion_.angleAt(tNew);
-            if (deformMotion_ || inverseDistanceMotion_) {
+            if (deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_) {
                 launch_copy(cfx_.p, cfPreX_.p, nFaces_);
                 launch_copy(cfy_.p, cfPreY_.p, nFaces_);
                 launch_copy(cfz_.p, cfPreZ_.p, nFaces_);
-                if (deformMotion_) deformTo(tNew); else inverseDistanceTo(tNew);
+                if (deformMotion_) deformTo(tNew);
+                else if (inverseDistanceMotion_) inverseDistanceTo(tNew);
+                else displacementLaplacianTo(tNew);
             } else {
                 rotateTo(thetaNew);
                 if (translationalMotion_) translateTo(tNew);
                 if (haveFaceRot_) updateRotDescriptors(thetaNew, tNew);
             }
             meshVelocity(tNew, prevTheta_);
-            if (fc_.pimple.correctPhi && (std::fabs(thetaNew - prevTheta_) > 1e-12 || translationalMotion_ || deformMotion_ || inverseDistanceMotion_)) {
+            if (fc_.pimple.correctPhi && (std::fabs(thetaNew - prevTheta_) > 1e-12 || translationalMotion_ || deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_)) {
                 const auto tc0 = Clock::now();
                 correctPhiForMesh();
                 const double d = std::chrono::duration<double>(Clock::now() - tc0).count();
