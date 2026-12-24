@@ -147,6 +147,7 @@ int mapKbc(const std::string& raw)
     if (t == "fixedvalue") return BCS_FIXED;
     if (t == "inletoutlet") return BCS_INLETOUTLET;
     if (t == "kqrwallfunction") return BCS_ZEROGRAD;
+    if (t == "fixedgradient") return BCS_FIXEDGRADIENT;
     if (t == "zerogradient" || t == "symmetry" || t == "symmetryplane" || t == "calculated" || t == "slip")
         return BCS_ZEROGRAD;
     if (t == "empty") return BCS_EMPTY;
@@ -159,6 +160,7 @@ int mapObc(const std::string& raw)
     if (t == "fixedvalue") return BCS_FIXED;
     if (t == "inletoutlet") return BCS_INLETOUTLET;
     if (t == "omegawallfunction") return BCS_OMEGAWALL;
+    if (t == "fixedgradient") return BCS_FIXEDGRADIENT;
     if (t == "zerogradient" || t == "symmetry" || t == "symmetryplane" || t == "calculated" || t == "slip")
         return BCS_ZEROGRAD;
     if (t == "empty") return BCS_EMPTY;
@@ -192,6 +194,7 @@ void readVecSource(const PatchFieldData& d, int srcKind, int off, int nF,
     if (srcKind == 1) src = &d.freestreamValue;
     else if (srcKind == 2) src = &d.inletValue;
     else if (srcKind == 3) src = &d.refValue;
+    else if (srcKind == 4) src = &d.refGrad;
     if (src->size() != static_cast<size_t>(3 * nF) && srcKind != 0) src = &d.value;
     if (src->size() == static_cast<size_t>(3 * nF)) {
         for (int i = 0; i < nF; ++i) {
@@ -214,7 +217,9 @@ void readScalarSource(const PatchFieldData& d, int srcKind, int off, int nF, std
     const std::vector<double>* src = &d.value;
     if (srcKind == 1) src = &d.freestreamValue;
     else if (srcKind == 2) src = &d.inletValue;
-    if (src->size() != static_cast<size_t>(nF) && srcKind != 0) src = &d.value;
+    else if (srcKind == 3) src = &d.refValue;
+    else if (srcKind == 4) src = &d.refGrad;
+    if (src->size() != static_cast<size_t>(nF) && srcKind != 0 && src->size() != 1) src = &d.value;
     if (src->size() == static_cast<size_t>(nF)) {
         for (int i = 0; i < nF; ++i) out[off + i] = static_cast<float>((*src)[i]);
     } else if (src->size() == 1) {
@@ -284,13 +289,13 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
             readScalarSource(pd, 0, off, nF, b.pb);
             if (fc.T.present && fc.T.bc.size() > pi) {
                 const PatchFieldData& td = fc.T.bc[pi];
-                readScalarSource(td, tt == BCS_FIXED ? 0 : (tt == BCS_INLETOUTLET ? 2 : -1), off, nF, b.inT);
+                readScalarSource(td, tt == BCS_FIXED ? 0 : (tt == BCS_INLETOUTLET ? 2 : (tt == BCS_FIXEDGRADIENT ? 4 : -1)), off, nF, b.inT);
                 readScalarSource(td, 0, off, nF, b.tb);
             }
             if (model == 1) {
-                readScalarSource(kd, tk == BCS_FIXED ? 0 : (tk == BCS_INLETOUTLET ? 2 : -1), off, nF, b.inK);
+                readScalarSource(kd, tk == BCS_FIXED ? 0 : (tk == BCS_INLETOUTLET ? 2 : (tk == BCS_FIXEDGRADIENT ? 4 : -1)), off, nF, b.inK);
                 readScalarSource(kd, 0, off, nF, b.kb);
-                readScalarSource(od, to == BCS_FIXED ? 0 : (to == BCS_INLETOUTLET ? 2 : -1), off, nF, b.inOm);
+                readScalarSource(od, to == BCS_FIXED ? 0 : (to == BCS_INLETOUTLET ? 2 : (to == BCS_FIXEDGRADIENT ? 4 : -1)), off, nF, b.inOm);
                 readScalarSource(od, 0, off, nF, b.omb);
             }
         }

@@ -117,6 +117,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **totalPressure 边界（2026-12-24）**：p 的 `totalPressure` BC：`p = p0 - 0.5*rho*|U|^2`（incompressible form，`p0` 从 boundaryField 的 `p0` 读入 refValue；U 用面值）。kernel `k_bc_p` 多了 rho 参数、`BCP_TOTALPRESSURE`。测试：bench3d_duct 的 outlet 从 fixedValue 0 换成 totalPressure p0 0 → 跑通（CD 0.0922、Cm 0.0215 与 fixedValue 版 0.0918/0.023 相近），p 矩阵变为奇异（pRef 撑住，pSingular=1）。回归 3 例仍 PASS diff 0。
 
+
+**fixedGradient 标量 BC（2026-12-24）**：`type fixedGradient; gradient uniform <g>;` → 边界 face value `fb = fP + g/delta`（snGrad=g，写入 refGrad 与新 BCS_FIXEDGRADIENT 分支；k/omega/T 通用）。验证：周期通道纯导热，底 fixedGradient 20 + 顶 fixedValue 1 → T=[4.7494,4.2495,3.7495,3.2496,2.7497,2.2498,1.7499,1.2499] = 5−20y ✓；gradient 0 → T≡1 ✓；fixedValue 0/1 → 线性 [0.0625..0.9375] ✓。另修 readScalarSource：支持 srcKind 3 (refValue) / 4 (refGrad) 且允许 size-1 (uniform) 非 value 源。
+
 ## 3. 命令行
 
 ```

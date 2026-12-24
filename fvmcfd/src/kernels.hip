@@ -175,6 +175,9 @@ __global__ void k_bc_scalar(GpuGeom G, const int* bcType, const float* inRef,
         vf = 1.0f;
     } else if (ty == BCS_INLETOUTLET) {
         vf = phi[f] < 0.0f ? 1.0f : 0.0f;
+    } else if (ty == BCS_FIXEDGRADIENT) {
+        vf = 1.0f;
+        ref = fld[P] + inRef[bf] / fmaxf(G.delta[f], 1e-30f);
     } else if (ty != BCS_OMEGAWALL) {
         ref = 0.0f;
     }

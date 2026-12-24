@@ -11,7 +11,7 @@ enum BcCodeU : int {
 };
 enum BcCodeP : int { BCP_FIXED = 0, BCP_ZEROGRAD = 1, BCP_EMPTY = 2, BCP_FREESTREAM = 3, BCP_INLETOUTLET = 4, BCP_TOTALPRESSURE = 5 };
 enum BcCodeS : int {
-    BCS_FIXED = 0, BCS_ZEROGRAD = 1, BCS_EMPTY = 2, BCS_INLETOUTLET = 3, BCS_OMEGAWALL = 4
+    BCS_FIXED = 0, BCS_ZEROGRAD = 1, BCS_EMPTY = 2, BCS_INLETOUTLET = 3, BCS_OMEGAWALL = 4, BCS_FIXEDGRADIENT = 5
 };
 enum BcCodeNut : int { BCN_WALL = 0, BCN_NORMAL = 1, BCN_NUTK = 2, BCN_SPALDING = 3, BCN_NUTU = 4 };
 // BCN_WALL = nutLowReWallFunction (nut=0 at wall); BCN_NORMAL = zeroGradient/pass-through;
