@@ -254,6 +254,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **剩余 P2 收尾（2026-12-25）**：`flowRateInletVelocity` + 变形 → setup 抛错（patch 面积静态）；`meta.patch_flux_note` 注明通量单位/相对通量语义；transonic 边界 psi **保持 owner-cell T**（与 `k_face_rho` 的边界处理一致；试过混合 T BC 反而把 comp_duct 30 步 p maxdiff 从 9.4e−4 变差到 6.9e−3，已回退）。全套 check PASS。
 
+
+**变形网格回归算例（2026-12-25）**：`cases/cavity_deform`（cavity_re100 + `deformation amplitude 0.02, omega 2, direction (1 0 0)`）进仓库；`tools/check_deform.py`：跑 20 步与 `cavity_re100` 基线比，要求有限且 max|dp| < 0.05（实测 0.00529）。
+
 ## 3. 命令行
 
 ```

@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Mesh deformation (affine stretch) sanity check.
+
+Runs cases/cavity_deform (deformation amplitude 0.02, omega 2, direction x) for 20
+steps and compares the final p with the plain cavity_re100 at the same step count:
+the small amplitude stretch must keep the solution finite and close to the baseline
+(ALE volume source keeps the pressure level right).
+
+Usage: python tools/check_deform.py [--exe build/fvmcfd.exe]
+"""
+import argparse, glob, math, os, re, subprocess, sys, tempfile
+
+def run(exe, case, steps, outdir):
+    out = os.path.join(outdir, "res.json")
+    fields = os.path.join(outdir, "fields")
+    cmd = [exe, "run", "--case", case, "--steps", str(steps), "--out", out,
+           "--fields-dir", fields, "--quiet"]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        print("FAIL run", case, (r.stdout + r.stderr)[-600:]); sys.exit(1)
+    return fields
+
+def last_p(fields_dir):
+    s = open(sorted(glob.glob(os.path.join(fields_dir, "*", "p")))[-1]).read()
+    i = s.find("internalField"); j = s.find("boundaryField")
+    m = re.search(r"\(([^)]*)\)", s[i:j])
+    return [float(x) for x in m.group(1).split()] if m else None
+
+def main():
+    ap = argparse.ArgumentParser(); ap.add_argument("--exe", default=os.path.join("build", "fvmcfd.exe"))
+    args = ap.parse_args()
+    here = os.path.dirname(os.path.abspath(__file__)); root = os.path.dirname(here)
+    exe = args.exe if os.path.isabs(args.exe) else os.path.join(root, args.exe)
+    with tempfile.TemporaryDirectory() as td:
+        d1 = run(exe, os.path.join(root, "cases", "cavity_deform"), 20, os.path.join(td, "deform"))
+        d2 = run(exe, os.path.join(root, "cases", "cavity_re100"), 20, os.path.join(td, "base"))
+        p1 = last_p(d1); p2 = last_p(d2)
+        if not p1 or not p2 or len(p1) != len(p2):
+            print("FAIL deformation: field read failed"); sys.exit(1)
+        finite = all(math.isfinite(x) for x in p1 + p2)
+        md = max(abs(a - b) for a, b in zip(p1, p2))
+        good = finite and md < 0.05
+        print(("PASS" if good else "FAIL"), "cavity_deform 20 steps: finite=%s max|dp| vs base=%.4g" % (finite, md))
+        sys.exit(0 if good else 1)
+
+if __name__ == "__main__":
+    main()
