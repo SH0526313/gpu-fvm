@@ -260,6 +260,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **统一检查入口（2026-12-25）**：`tools/run_all_checks.py --exe build\fvmcfd.exe` 依次跑 regression / check_rotcyc / check_ami / check_deform 并汇总（清理 `_cur_*.json`）；本次实跑：9 项 PASS + `ALL CHECKS PASSED`。
 
+
+**transonic 回归检查（2026-12-25）**：`cases/comp_duct` 进仓库 + `tools/check_transonic.py`（跑 30 步，临时 copy 的 fvSolution 注入 `transonic yes`，断言 max|dp| vs 非 transonic < 0.01；实测 9.4e−4）；`run_all_checks.py` 已加入该检查。
+
 ## 3. 命令行
 
 ```
