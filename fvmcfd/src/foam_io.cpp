@@ -1046,6 +1046,10 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
         for (size_t j = 0; j < m.patches.size(); ++j)
             if (m.patches[j].name == p.neighbourPatch) { ib = static_cast<int>(j); break; }
         if (ib < 0) fail(ctx, "cyclicAMI patch '" + p.name + "': neighbourPatch not found");
+        if (m.patches[static_cast<size_t>(ib)].type != "cyclicAMI")
+            fail(ctx, "cyclicAMI patch '" + p.name + "': neighbourPatch '" + p.neighbourPatch + "' is not cyclicAMI");
+        if (m.patches[static_cast<size_t>(ib)].neighbourPatch != p.name)
+            fail(ctx, "cyclicAMI patch '" + p.name + "' is not paired reciprocally with '" + p.neighbourPatch + "'");
         if (static_cast<int>(i) < ib) pairs.push_back({static_cast<int>(i), ib});
     }
     if (pairs.empty()) return;
@@ -1091,6 +1095,9 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
         for (int k = 0; k < nb; ++k) cb = cb + faceCentre(pb.startFace + k);
         ca = ca * (1.0 / na);
         cb = cb * (1.0 / nb);
+        if (!pa.transformType.empty() && !pb.transformType.empty() &&
+            pa.transformType != pb.transformType)
+            fail(ctx, "cyclicAMI patches '" + pa.name + "' / '" + pb.name + "' declare different transformType");
         const bool rot = (pa.transformType == "rotational" || pb.transformType == "rotational");
         Vec3 ax{0, 0, 1}, ccq{0, 0, 0};
         double theta = 0.0;
@@ -1184,6 +1191,23 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
     m.amiRotAxis = rotAxRow;
     m.amiRotAngle = rotAngRow;
 
+    // every cyclicAMI face must be covered by the overlap weights (catches a missing /
+    // wrong transformType: a rotational pair treated as translation shows ~0 coverage)
+    for (const Pair& pr : pairs) {
+        for (int side = 0; side < 2; ++side) {
+            const PolyMesh::Patch& P = m.patches[static_cast<size_t>(side == 0 ? pr.a : pr.b)];
+            for (int k = 0; k < P.nFaces; ++k) {
+                const int f = P.startFace + k;
+                const double cov = rowCover[static_cast<size_t>(f)];
+                if (cov <= 1e-8)
+                    fail(ctx, "cyclicAMI face " + std::to_string(f) + " of patch '" + P.name +
+                                   "' has no overlap (check transformType/rotationAxis)");
+                if (cov < 0.90)
+                    fail(ctx, "cyclicAMI face " + std::to_string(f) + " of patch '" + P.name +
+                                   "': coverage " + std::to_string(cov) + " (check transformType/rotationAxis)");
+            }
+        }
+    }
     if (std::getenv("FVMCFD_AMI_DEBUG")) {
         int nrows = 0, bad = 0;
         double cmin = 1e300, cmax = -1e300;

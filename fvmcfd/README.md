@@ -206,6 +206,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **AMI 距离加权 conductance（2026-12-24，审码 P1-1）**：exchange 不再固定 0.5/0.5：setup 按几何算每个 AMI 面 `dP=|Cf−C_P|` 与 `dQ=Σw_k|Cf−C_Qk|/Σw_k`（`amiDP_/amiDQ_`），面值取 `ref=(dQ·own + dP·ΣwQ)/(dP+dQ)`（标量/矢量同）。验：AMI 导热 [0.1799,0.4564,0.711,0.9134]（参考 0.186,0.471,0.709,0.913）；径向流守恒 sum=1.8e-7；回归+check_rotcyc PASS。
 
+
+**AMI 配对/覆盖校验（2026-12-24，审码 P1-3）**：`compute_ami_weights` 加：neighbourPatch 必须是 cyclicAMI 且**互配**（否则 fail，负例已验证：amiB 指向自己 → `'amiA' is not paired reciprocally with 'amiB'`）；两 patch transformType 不一致 fail；每对 cyclicAMI 面的 coverage 必须 ≥0.90（否则 fail 并提示检查 transformType/rotationAxis）——可抓「旋转对被误当平移 → coverage≈0」这类静默错误。正例 coverage [0.9848,1.0030] 仍 PASS；回归+check_rotcyc PASS。
+
 ## 3. 命令行
 
 ```
