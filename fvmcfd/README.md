@@ -138,6 +138,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **probes functionObject（2026-12-24）**：controlDict 的 `functions { probes { type probes; points ((x y z) ...); fields (U p); } }` → 对每个点找最近 cell，在每次写场时 + 结束各采一行 `Ux,Uy,Uz,p,T`，写到 `<out.json>.probes.csv`（表头 time,Ux0,…）。测：cavity_re100 12 步、writeInterval 5 → 0.025 / 0.05 / 0.06 三行 ✓。回归 3 例 PASS diff 0。
 
+
+**变密度耦合（可压缩稳态，2026-12-24）**：有 `0/T` + `thermophysicalProperties` 且 steady 时进入质量通量模型（`comp_`）：`phi` 变成质量通量（面密度 `rhof` 加权）；动量扩散改用 μ=ρν（`muEff_`、`muB_`）；压力方程/φ 修正用 `ρ·rAU`（`rAUeff_`）；`phiHbyA` 乘 `rhof`；ρ 每步按 EOS `(p+pAbs)/(R·T)` 更新。kernel：`launch_face_rho` / `launch_mul_arr` / `launch_mu_b`。验证：周期通道 Poiseuille，T=1000、R=100 → ρ≈1 极限 → 20k 步 U=[0.0625,0.1563,0.2188,0.2501]，与不可压 [0.06247,0.15615,0.2186,0.24982] 一致（ρ 偏 1 造成的 0.02% 差）。注：只覆盖稳态 SIMPLE；transonic 项、压力功、rho 松弛未做。
+
 ## 3. 命令行
 
 ```

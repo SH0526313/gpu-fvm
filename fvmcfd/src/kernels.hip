@@ -1597,6 +1597,49 @@ __global__ void k_buoyancy_source(GpuGeom G, const float* T, float TRef, float b
     rhsX[P] += f * gx; rhsY[P] += f * gy; rhsZ[P] += f * gz;
 }
 
+__global__ void k_face_rho(GpuGeom G, const float* rho, float* rhof)
+{
+    const long long f = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (f >= G.nFaces) return;
+    if (f < G.nIntFaces) {
+        const int o = G.owner[f], nb = G.neighbour[f];
+        const float w = G.w[f];
+        rhof[f] = w * rho[o] + (1.0f - w) * rho[nb];
+    } else {
+        rhof[f] = rho[G.owner[f]];
+    }
+}
+
+__global__ void k_mul_arr(long long n, const float* a, const float* b, float* out)
+{
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    out[i] = a[i] * b[i];
+}
+
+__global__ void k_mu_b(GpuGeom G, const float* rho, const float* nutB, float nu, float* out)
+{
+    const long long bf = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (bf >= G.nBFaces) return;
+    const int f = G.nIntFaces + (int)bf;
+    out[bf] = rho[G.owner[f]] * (nu + nutB[bf]);
+}
+
+void launch_face_rho(const GpuGeom& G, const float* rho, float* rhof)
+{
+    k_face_rho<<<gridFor(G.nFaces), kBlock>>>(G, rho, rhof);
+}
+
+void launch_mul_arr(long long n, const float* a, const float* b, float* out)
+{
+    k_mul_arr<<<gridFor(n), kBlock>>>(n, a, b, out);
+}
+
+void launch_mu_b(const GpuGeom& G, const float* rho, const float* nutB, float nu, float* out)
+{
+    k_mu_b<<<gridFor(G.nBFaces), kBlock>>>(G, rho, nutB, nu, out);
+}
+
 void launch_buoyancy_source(const GpuGeom& G, const float* T, float TRef, float beta,
                             float gx, float gy, float gz, float rho0,
                             float* rhsX, float* rhsY, float* rhsZ)

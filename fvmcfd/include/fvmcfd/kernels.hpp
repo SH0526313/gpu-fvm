@@ -205,6 +205,9 @@ void launch_porous_source_box(const GpuGeom& G, const float* spec, int nSrc, flo
 void launch_fan_projection(const int* fanOff, const int* fanIdx, const double* fanVol,
                            const float* Ux, const float* Uy, const float* Uz,
                            const double* axes, int nFan, double* out);
+void launch_face_rho(const GpuGeom& G, const float* rho, float* rhof);
+void launch_mul_arr(long long n, const float* a, const float* b, float* out);
+void launch_mu_b(const GpuGeom& G, const float* rho, const float* nutB, float nu, float* out);
 void launch_buoyancy_source(const GpuGeom& G, const float* T, float TRef, float beta,
                               float gx, float gy, float gz, float rho0,
                               float* rhsX, float* rhsY, float* rhsZ);

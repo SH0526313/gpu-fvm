@@ -453,6 +453,8 @@ private:
     DBuf<int> bcU_, bcP_, bcK_, bcOm_, bcNut_, forceMask_;
     DBuf<int> bcT_;
     std::vector<int> probeCell_;
+    bool comp_ = false;
+    DBuf<float> muEff_, muB_, rAUeff_, rhof_;
     std::ofstream probeFile_;
     DBuf<float> rhoThermo_;
     DBuf<float> inT_, T_, To_, To2_, Tb_, vfT_, refT_, gT_, alphaCell_, alphaB_, srcT_, sinkT_;
@@ -1132,6 +1134,8 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
         launch_fill(alphaB_.p, static_cast<float>(fc_.alphaT), nBF_);
     }
     if (fc_.haveThermo) rhoThermo_.alloc(nCells_, true);
+    comp_ = fc_.haveThermo && haveT_ && steady_;
+    if (comp_) { muEff_.alloc(nCells_, true); muB_.alloc(nBF_, true); rAUeff_.alloc(nCells_, true); rhof_.alloc(nFaces_, true); }
 
     gU_.alloc(9ULL * nCells_, true); gP_.alloc(3ULL * nCells_, true);
     gK_.alloc(3ULL * nCells_, true); gOm_.alloc(3ULL * nCells_, true);
@@ -1355,7 +1359,12 @@ void Simulation::momentumSolve(bool finalOuter)
     GpuU U = gpuU();
     const float dt = static_cast<float>(dt_);
     const float relax = relaxUe_;
-    launch_momentum_assemble(G_, U, phi_.p, gU_.p, gP_.p, nuEff_.p, nutB_.p, static_cast<float>(nu_),
+    if (comp_) {
+        launch_mul_arr(nCells_, rhoThermo_.p, nuEff_.p, muEff_.p);
+        launch_mu_b(G_, rhoThermo_.p, nutB_.p, static_cast<float>(nu_), muB_.p);
+    }
+    launch_momentum_assemble(G_, U, phi_.p, gU_.p, gP_.p, comp_ ? muEff_.p : nuEff_.p,
+                             comp_ ? muB_.p : nutB_.p, comp_ ? 0.0f : static_cast<float>(nu_),
                              dt, backward_, convUe_, relax, steady_ ? 1 : 0,
                              mDiag_.p, mUpper_.p, mLower_.p, mRhsX_.p, mRhsY_.p, mRhsZ_.p);
     if (!srcSpec_.empty())
@@ -1426,9 +1435,11 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
         debugVec3("HbyA", Hx_, Hy_, Hz_);
         debugScalar("rAU", rAU_);
     }
+    if (comp_) launch_mul_arr(nCells_, rhoThermo_.p, rAU_.p, rAUeff_.p);
     launch_phi_hbya(G_, Hx_.p, Hy_.p, Hz_.p, Ubx_.p, Uby_.p, Ubz_.p,
                     Uox_.p, Uoy_.p, Uoz_.p, phiOld_.p, phiGoldOld_.p, rAU_.p,
                     static_cast<float>(dt_), steady_ ? 0 : (backward_ ? 0 : 1), phiHbyA_.p);
+    if (comp_) launch_mul_arr(nFaces_, phiHbyA_.p, rhof_.p, phiHbyA_.p);
     // OpenFOAM nNonOrthogonalCorrectors: re-solve the pressure equation with the refreshed
     // non-orthogonal gradient before the final flux/velocity update.
     // SIMPLE relaxes the pressure FIELD after the solve (p.relax()), not the equation:
@@ -1436,7 +1447,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     const bool steadyPRelax = steady_ && relaxPe_ > 0.0 && relaxPe_ < 1.0;
     if (steadyPRelax) launch_copy(p_.p, pOldRelax_.p, nCells_);
     for (int no = 0; no <= nNonOrthe_; ++no) {
-    launch_pressure_assemble(G_, rAU_.p, phiHbyA_.p, vfP_.p, refP_.p, gP_.p,
+    launch_pressure_assemble(G_, comp_ ? rAUeff_.p : rAU_.p, phiHbyA_.p, vfP_.p, refP_.p, gP_.p,
                              pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p);
     if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, pRefValue_);
 
@@ -1480,7 +1491,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     }
     }
 
-    launch_phi_correct(G_, phiHbyA_.p, rAU_.p, p_.p, vfP_.p, refP_.p, gP_.p, phi_.p);
+    launch_phi_correct(G_, phiHbyA_.p, comp_ ? rAUeff_.p : rAU_.p, p_.p, vfP_.p, refP_.p, gP_.p, phi_.p);
     if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
         launch_phi_divergence(G_, phiHbyA_.p, divTmp_.p);
         debugScalar("div(phiHbyA)", divTmp_);
@@ -2339,6 +2350,11 @@ void Simulation::run()
         for (size_t k = 0; k < probeCell_.size(); ++k) probeFile_ << ",Ux" << k << ",Uy" << k << ",Uz" << k << ",p" << k << ",T" << k;
         probeFile_ << "\n";
     }
+    if (comp_) {
+        launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas), rhoThermo_.p);
+        launch_face_rho(G_, rhoThermo_.p, rhof_.p);
+        launch_mul_arr(nFaces_, phi_.p, rhof_.p, phi_.p);
+    }
     double lastWriteT = startTime_;
     bool wroteLastStep = false;
     const auto wallStart = Clock::now();
@@ -2427,6 +2443,7 @@ void Simulation::run()
 
         if (fc_.haveThermo && haveT_) {
             launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas), rhoThermo_.p);
+            launch_face_rho(G_, rhoThermo_.p, rhof_.p);
         }
         if (haveT_) {
             launch_bc_scalar(G_, bcT_.p, inT_.p, T_.p, Tb_.p, vfT_.p, refT_.p, phi_.p);
