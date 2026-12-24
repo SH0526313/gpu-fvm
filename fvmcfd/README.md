@@ -291,6 +291,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **bicgstab 收敛诊断（2026-12-25）**：用 verbose 看 comp_duct_trans：BiCGStab 压力求解 **conv=1**（如 it=56 init 2.6e−4 final 2.3e−7），即线性解是真收敛的；但此时 transonic 第 1 步 p max≈0.22（非 transonic 同期 ~0.05）→ 说明带正确非对称求解器时 transonic 离散与低马赫预期偏差很大（不是线性求解器问题）。已再次回退到 PCG 以保持 check_transonic 通过（9.4e−4）。待查：transonic 的 div(phid,p_abs) 与 div(phiHbyA) 在本应等价（rho≈1、p_abs≈1e5）的情况下为何差 4 倍（怀疑边界/ pSrc 或 phi_correct 的通量组装）。
 
+
+**transonic 与 OF12 逐符号对照（2026-12-25）**：读了 OF12 的 `gaussConvectionScheme::fvmDiv`（`lower=−w·F; upper=lower+F; negSumDiag`）与 `gaussLaplacianScheme::fvmLaplacianUncorrected`（`upper=+a; diag=−Σa`）以及 `fvMatrix::flux()`（`faceH = upper·ψ_N − lower·ψ_P`）：OF 的 pEqn = div(phid,p) − laplacian 的 faceH 化简恰为 `−a(ψ_N−ψ_P) + F·ψ_upwind`，与我们的 `k_phi_correct`(−a…)+`k_phi_add_conv`(F·ψ_up) **完全一致**；边界项也一致（vfP 分支）。→ 静态推导看结构无误，剩下的嫌疑：a) 我们 p 以 gauge + pAbs 参与对流（OF 是绝对 p）——替换看似等价但边界/插值处未必；b) 瞬态 `pSrc`(ddt rho) 与 psi·ddt(p) 在 transonic 下是否同 OF；c) PCG 在近似对称的 transonic 矩阵上到底收敛到哪。下一步：数值 A/B（同状态组装两套矩阵/残差比对）而非再推符号。
+
 ## 3. 命令行
 
 ```
