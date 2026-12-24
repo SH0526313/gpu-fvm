@@ -2640,6 +2640,19 @@ void Simulation::writeJson()
         meta["scheme_divU"] = fc_.schemes.divU;
         meta["scheme_ddt"] = fc_.schemes.ddt;
     }
+    {
+        // per-patch flux sums (volumetric for incompressible, mass for comp_)
+        std::vector<float> hp(static_cast<size_t>(nFaces_));
+        phi_.dl(hp.data());
+        json pf = json::object();
+        for (const auto& P : fc_.mesh.patches) {
+            double sm = 0.0;
+            for (int f = P.startFace; f < P.startFace + P.nFaces; ++f)
+                sm += static_cast<double>(hp[static_cast<size_t>(f)]);
+            pf[P.name] = sm;
+        }
+        meta["patch_flux"] = pf;
+    }
     meta["residual_control"] = residualControlOn_;
     meta["stopped_by_residual"] = stoppedByResidual_;
     meta["stopped_at_step"] = stoppedStep_;

@@ -242,6 +242,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **变形网格 ALE 体积源（2026-12-25）**：`deformTo` 里算 `volSrc = (V_old − V_new)/dt` 作压力方程 RHS 源（不可压 ALE 的 `div(phi_rel) = −dV/dt`），pressure assemble 的 `srcCell` 在变形时传它（comp 瞬态仍用 pSrc）。验：`cavity_deform` 20 步 amp 0.02：p [−0.8276,1.112] 与 amp0 [−0.8308,1.115] 基本一致（改前 amp0.02 是 p [0.005,2.37]）；amp0.02/amp0.002 对 amp0 maxdiff 0.0039/0.0093；全套 check PASS。
 
+
+**per-patch 通量汇总（2026-12-25）**：`writeJson` 增加 `meta.patch_flux`——每个 patch 的 Σφ（不可压为体积流量，comp_ 为质量流量）。验：bench3d_duct 10 步 → inlet −0.25、outlet +0.25、其余 0、total −4.66e−10 ✓；全套 check PASS。
+
 ## 3. 命令行
 
 ```
