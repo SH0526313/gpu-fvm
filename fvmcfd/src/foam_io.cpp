@@ -1689,6 +1689,50 @@ FieldData read_field_file(const std::string& path, const std::string& name, int 
             else if (c.key == "p0") target = &out.refValue;   // totalPressure p0
             else if (c.key == "refGrad") target = &out.refGrad;
             else if (c.key == "gradient") target = &out.refGrad;   // fixedGradient
+            else if ((c.key == "uniformValue" || (out.type == "uniformFixedValue" && c.key == "value"))) {
+                // Function1 forms accepted: table ((t v) ...), constant v, bare scalar
+                const auto& tk = c.toks;
+                if (!tk.empty() && tk[0] == "table") {
+                    std::vector<double> times, vals;
+                    size_t i = 1;
+                    // skip to the entry list '('
+                    while (i < tk.size() && tk[i] != "(") ++i;
+                    ++i;  // now inside list of pairs
+                    bool ok = true;
+                    while (i < tk.size() && tk[i] == "(") {
+                        ++i;
+                        double t0 = 0.0;
+                        try { t0 = std::stod(tk[i++]); } catch (...) { ok = false; break; }
+                        int nc = nComp;
+                        std::vector<double> v;
+                        if (i < tk.size() && tk[i] == "(") {
+                            ++i; nc = 0;
+                            while (i < tk.size() && tk[i] != ")") { v.push_back(std::stod(tk[i++])); ++nc; }
+                            ++i;
+                        } else {
+                            v.push_back(std::stod(tk[i++])); nc = 1;
+                        }
+                        if (nc == nComp || (nComp == 1 && nc == 1)) {
+                            times.push_back(t0);
+                            for (double vv : v) vals.push_back(vv);
+                        } else { ok = false; break; }
+                        if (i < tk.size() && tk[i] == ")") ++i;
+                        while (i < tk.size() && tk[i] == ",") ++i;
+                    }
+                    if (ok && !times.empty()) {
+                        out.hasTimeTable = true; out.timeTableComp = nComp;
+                        out.timeTableTimes = times; out.timeTableValues = vals;
+                        // initial value = value at first time entry
+                        std::vector<double> init(static_cast<size_t>(mp.nFaces) * nComp);
+                        for (int f = 0; f < mp.nFaces; ++f)
+                            for (int cc = 0; cc < nComp; ++cc)
+                                init[static_cast<size_t>(f) * nComp + cc] = vals[static_cast<size_t>(cc)];
+                        out.value = std::move(init);
+                        continue;
+                    }
+                }
+                target = &out.value;   // constant / bare value -> normal parse below
+            }
             else if (c.key == "Ks" || c.key == "Cs") {
                 auto& dst = (c.key == "Ks") ? out.Ks : out.Cs;
                 double iv = 0.0;

@@ -116,6 +116,7 @@ int mapUbc(const std::string& raw)
 {
     const std::string t = lowerStr(raw);
     if (t == "fixedvalue") return BCU_FIXED;
+    if (t == "uniformfixedvalue") return BCU_FIXED;
     if (t == "noslip") return BCU_FIXED;
     if (t == "movingwallvelocity") return BCU_MOVINGWALL;
     if (t == "freestreamvelocity") return BCU_FREESTREAM;
@@ -134,6 +135,7 @@ int mapPbc(const std::string& raw)
 {
     const std::string t = lowerStr(raw);
     if (t == "fixedvalue") return BCP_FIXED;
+    if (t == "uniformfixedvalue") return BCP_FIXED;
     if (t == "freestreampressure") return BCP_FREESTREAM;
     if (t == "inletoutlet") return BCP_INLETOUTLET;
     if (t == "totalpressure") return BCP_TOTALPRESSURE;
@@ -148,6 +150,7 @@ int mapKbc(const std::string& raw)
 {
     const std::string t = lowerStr(raw);
     if (t == "fixedvalue") return BCS_FIXED;
+    if (t == "uniformfixedvalue") return BCS_FIXED;
     if (t == "inletoutlet") return BCS_INLETOUTLET;
     if (t == "kqrwallfunction") return BCS_ZEROGRAD;
     if (t == "fixedgradient") return BCS_FIXEDGRADIENT;
@@ -165,6 +168,7 @@ int mapObc(const std::string& raw)
 {
     const std::string t = lowerStr(raw);
     if (t == "fixedvalue") return BCS_FIXED;
+    if (t == "uniformfixedvalue") return BCS_FIXED;
     if (t == "inletoutlet") return BCS_INLETOUTLET;
     if (t == "omegawallfunction") return BCS_OMEGAWALL;
     if (t == "fixedgradient") return BCS_FIXEDGRADIENT;
@@ -197,6 +201,10 @@ struct BcHost {
     std::vector<float> inUx, inUy, inUz, inP, inK, inOm;
     std::vector<float> ubx, uby, ubz, pb, kb, omb;
     std::vector<float> ksB, csB;   // nutkRoughWallFunction per-face Ks/Cs
+    // uniformFixedValue time tables: field 0=U,1=p,2=k,3=omega,4=T
+    struct TimeBc { int field = 0; int off = 0; int nF = 0; int nComp = 1;
+                    std::vector<double> times, vals; };
+    std::vector<TimeBc> timeBcs;
 };
 
 void readVecSource(const PatchFieldData& d, int srcKind, int off, int nF,
@@ -311,6 +319,12 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
             readVecSource(ud, 0, off, nF, b.ubx, b.uby, b.ubz);
             readScalarSource(pd, tp == BCP_FIXED ? 0 : (tp == BCP_FREESTREAM ? 1 : (tp == BCP_INLETOUTLET ? 2 : (tp == BCP_TOTALPRESSURE ? 3 : -1))), off, nF, b.inP);
             readScalarSource(pd, 0, off, nF, b.pb);
+            if (ud.hasTimeTable) b.timeBcs.push_back({0, off, nF, 3, ud.timeTableTimes, ud.timeTableValues});
+            if (pd.hasTimeTable) b.timeBcs.push_back({1, off, nF, 1, pd.timeTableTimes, pd.timeTableValues});
+            if (kd.hasTimeTable) b.timeBcs.push_back({2, off, nF, 1, kd.timeTableTimes, kd.timeTableValues});
+            if (od.hasTimeTable) b.timeBcs.push_back({3, off, nF, 1, od.timeTableTimes, od.timeTableValues});
+            if (fc.T.present && fc.T.bc.size() > pi && fc.T.bc[pi].hasTimeTable)
+                b.timeBcs.push_back({4, off, nF, 1, fc.T.bc[pi].timeTableTimes, fc.T.bc[pi].timeTableValues});
             if (fc.T.present && fc.T.bc.size() > pi) {
                 const PatchFieldData& td = fc.T.bc[pi];
                 readScalarSource(td, tt == BCS_FIXED ? 0 : (tt == BCS_INLETOUTLET ? 2 : (tt == BCS_FIXEDGRADIENT ? 4 : -1)), off, nF, b.inT);
@@ -492,6 +506,8 @@ private:
     bool haveT_ = false;
     bool translationalMotion_ = false;
     double transVel_[3] = {0.0, 0.0, 0.0};
+    BcHost bch_;   // host BC state (time-table updates write into it)
+    void updateTimeBcs(double t);
     bool deformMotion_ = false;
     double deformAmp_ = 0.0, deformOmega_ = 0.0;
     Vec3 deformDir_{1.0, 0.0, 0.0};
@@ -1735,6 +1751,47 @@ void Simulation::amiConservePhi()
     }
 }
 
+void Simulation::updateTimeBcs(double t)
+{
+    if (bch_.timeBcs.empty()) return;
+    bool anyU = false, anyP = false, anyK = false, anyO = false, anyT = false;
+    for (const auto& tb : bch_.timeBcs) {
+        const size_t nt = tb.times.size();
+        if (nt == 0) continue;
+        std::vector<double> vv(static_cast<size_t>(tb.nComp), 0.0);
+        if (t <= tb.times[0]) {
+            for (int c = 0; c < tb.nComp; ++c) vv[c] = tb.vals[static_cast<size_t>(c)];
+        } else if (t >= tb.times[nt - 1]) {
+            for (int c = 0; c < tb.nComp; ++c) vv[c] = tb.vals[static_cast<size_t>((nt - 1) * tb.nComp + c)];
+        } else {
+            size_t k = 0;
+            while (k + 1 < nt && tb.times[k + 1] < t) ++k;
+            const double t0 = tb.times[k], t1 = tb.times[k + 1];
+            const double a = (t - t0) / std::max(t1 - t0, 1e-30);
+            for (int c = 0; c < tb.nComp; ++c) {
+                const double v0 = tb.vals[static_cast<size_t>(k * tb.nComp + c)];
+                const double v1 = tb.vals[static_cast<size_t>((k + 1) * tb.nComp + c)];
+                vv[c] = v0 + a * (v1 - v0);
+            }
+        }
+        for (int i = 0; i < tb.nF; ++i) {
+            const size_t pos = static_cast<size_t>(tb.off + i);
+            if (tb.field == 0) {
+                bch_.inUx[pos] = static_cast<float>(vv[0]); bch_.inUy[pos] = static_cast<float>(vv[1]); bch_.inUz[pos] = static_cast<float>(vv[2]);
+                anyU = true;
+            } else if (tb.field == 1) { bch_.inP[pos] = static_cast<float>(vv[0]); anyP = true; }
+            else if (tb.field == 2) { bch_.inK[pos] = static_cast<float>(vv[0]); anyK = true; }
+            else if (tb.field == 3) { bch_.inOm[pos] = static_cast<float>(vv[0]); anyO = true; }
+            else if (tb.field == 4) { bch_.inT[pos] = static_cast<float>(vv[0]); anyT = true; }
+        }
+    }
+    if (anyU) { inUx_.up(bch_.inUx); inUy_.up(bch_.inUy); inUz_.up(bch_.inUz); }
+    if (anyP) inP_.up(bch_.inP);
+    if (anyK) inK_.up(bch_.inK);
+    if (anyO) inOm_.up(bch_.inOm);
+    if (anyT) inT_.up(bch_.inT);
+}
+
 void Simulation::momentumSolve(bool finalOuter)
 {
     G_ = buildGeomView();
@@ -2685,6 +2742,7 @@ void Simulation::run()
         }
     }
     setupMeshAndFields(bch);
+    bch_ = bch;
 
     // initial geometry at t = startTime
     const double theta0 = motion_.angleAt(startTime_);
@@ -2786,6 +2844,7 @@ void Simulation::run()
                                 ? startTime_ + static_cast<double>(step)
                                 : curTime_ + dt_;
         curTime_ = tNew;
+        updateTimeBcs(tNew);
         if (comp_ && !steady_) launch_copy(rhoThermo_.p, rhoOld_.p, nCells_);
         if (comp_ && !steady_) launch_copy(p_.p, pOld_.p, nCells_);
         const auto s0 = Clock::now();

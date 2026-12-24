@@ -85,6 +85,10 @@ struct PatchFieldData {
     std::vector<double> theta;   // contactAngle: static contact angle per face (radians, gpufvm)
     std::vector<double> intensity;  // turbulentIntensityKineticEnergyInlet: turbulence intensity per face
     std::vector<double> Ks, Cs;     // nutkRoughWallFunction: roughness height & constant
+    // uniformFixedValue time table (linear interpolation between entries, clamped outside)
+    bool hasTimeTable = false;
+    int timeTableComp = 1;
+    std::vector<double> timeTableTimes, timeTableValues;
 };
 
 struct FieldData {

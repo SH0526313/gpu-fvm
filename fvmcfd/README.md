@@ -233,6 +233,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **均匀仿射变形网格（2026-12-24，dynamicMesh 初版）**：`dynamicMeshDict` 新增 `deformation { amplitude <A>; omega <w>; direction (dx dy dz); }`——每步把 base points 按 `x' = x + A·sin(ωt)·(x·d̂)·d̂` 变形，host 侧重算 MeshGeom（face/cell centre、Sf、k、magSf、delta、w、V、wallDist）并上传（同步 `mg_`）；新 kernel `k_mesh_velocity_disp`（`ug=(Cf_new−Cf_old)/dt`，`phiG=ug·Sf_new`，边界 ug 同步）；run loop 的 deform 分支（每步 correctPhi），t₀ 变形 + `cfPre` 初始化。验：cavity_re100+deformation 20 步跑通；amp=0 与 amp=1e-9 结果完全一致、与基准差 0.00175（来自 correctPhi 每步）；amp=0.002 / 0.02 finite（p [−0.71,1.23] / [0.005,2.37]）；regression + check_rotcyc + check_ami 全 PASS。**限制**：仅仿射拉伸（非 displacementLaplacian 等完整 motionSolver）；phiG 用新 Sf 未做 mid-point；未与 OpenFOAM 结果对照。
 
+
+**uniformFixedValue 时间表 BC（2026-12-24）**：解析 field dict 的 `uniformFixedValue` + `uniformValue table ((t v) ...)`（`value` 常量回落照旧）；`PatchFieldData.hasTimeTable/timeTableComp/timeTableTimes/timeTableValues`；`BcHost.timeBcs`（field 0=U 1=p 2=k 3=omega 4=T，off/nF/nComp）；`Simulation::updateTimeBcs(t)` 每步线性插值（两端 clamp）写入 inUx/inP/inK/inOm/inT 并上传；map* 认 `uniformfixedvalue`。验：cavity movingWall `uniformValue table ((0 (0 0 0)) (0.05 (1 0 0)) (0.1 (0 0 0)))`，15 步 t=0.075 → 壁面 U=(0.5 0 0) ✓；regression+check_rotcyc+check_ami 全 PASS。
+
 ## 3. 命令行
 
 ```
