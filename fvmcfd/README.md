@@ -248,6 +248,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **变形网格小修（2026-12-25）**：deformTo 里同步重算 `lesDelta_`（empty patch 面 sqrt 面积 / cbrt(V)）；deform 与 rotational cyclic / cyclicAMI 同时出现时 setup 直接抛错（描述符会失效）。回归 3 例 PASS + deform 冒烟正常。
 
+
+**recent-review 修复（2026-12-25）**：P0：transonic 禁用 AGMG（其算子 diag/aface 对称，不能表达非对称上风对流）→ 走 ldu PCG；重测 comp_duct 30 步 p base[−0.01532,0.05573] vs trans[−0.01606,0.05487]，maxdiff 9.4e−4（此前 2.5e−2）。P1：comp_ 瞬态 + 变形 → setup 抛错；uniformFixedValue 支持 `constant`/裸值、`value` 里的 table 也走 Function1 解析、表格解析加 try/catch 与时间递增校验。P2：deform + 平移 cyclic（faceShift）拒绝；|amplitude|<0.95 与 direction 非零校验。全套 check PASS。
+
 ## 3. 命令行
 
 ```

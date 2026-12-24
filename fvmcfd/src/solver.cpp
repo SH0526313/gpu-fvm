@@ -1014,6 +1014,15 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
         if (deformMotion_) { deformMesh_ = fc.mesh; deformBasePoints_ = fc.mesh.points; }
         if (deformMotion_ && (!fc.mesh.faceRotAngle.empty() || !fc.mesh.amiRowPtr.empty()))
             throw std::runtime_error("deformation motion is not supported together with rotational cyclic or cyclicAMI");
+        if (deformMotion_ && !fc.mesh.faceShift.empty())
+            throw std::runtime_error("deformation motion is not supported together with translational cyclic (faceShift)");
+        if (deformMotion_) {
+            if (!(std::fabs(fc.motion.deformAmp) < 0.95))
+                throw std::runtime_error("deformation amplitude too large: |amplitude| must be < 0.95");
+            const Vec3 dd = fc.motion.deformDir;
+            if (dd.x * dd.x + dd.y * dd.y + dd.z * dd.z <= 0.0)
+                throw std::runtime_error("deformation direction must be non-zero");
+        }
         motion_.mode = 0;
         motion_.hasTable = fc.motion.hasOmegaTable && !fc.motion.omegaTable.empty();
         motion_.table = fc.motion.omegaTable;
@@ -1326,6 +1335,7 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     }
     if (fc_.haveThermo) rhoThermo_.alloc(nCells_, true);
     comp_ = fc_.haveThermo && haveT_;
+    if (deformMotion_ && comp_ && !steady_) throw std::runtime_error("compressible transient + mesh deformation is not supported (ddt volume terms)");
     transonic_ = comp_ && fc_.pimple.transonic;
     if (comp_) { muEff_.alloc(nCells_, true); muB_.alloc(nBF_, true); rAUeff_.alloc(nCells_, true); rhof_.alloc(nFaces_, true); rhoOld_.alloc(nCells_, true); pSrc_.alloc(nCells_, true); pOld_.alloc(nCells_, true); pWorkSrc_.alloc(nCells_, true); phiVol_.alloc(nFaces_, true); }
 
@@ -1967,7 +1977,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     prm.maxIter = opt_.maxIterP;
     prm.tolerance = opt_.absTol;
     prm.relTol = (finalOuter && finalCorrector) ? pFinalRelTol_ : pRelTol_;
-    if (useAgmg_ && agmg_) {
+    if (useAgmg_ && agmg_ && !transonic_) {   // transonic matrix is nonsymmetric: AGMG operator is symmetric
         AgmgParams ap;
         ap.maxCycles = std::min(opt_.maxIterP, 80);
         ap.tolerance = opt_.absTol;

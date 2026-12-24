@@ -1682,7 +1682,7 @@ FieldData read_field_file(const std::string& path, const std::string& name, int 
             }
             std::vector<double>* target = nullptr;
             int comp = nComp;
-            if (c.key == "value") target = &out.value;
+            if (c.key == "value" && out.type != "uniformFixedValue") target = &out.value;
             else if (c.key == "freestreamValue") target = &out.freestreamValue;
             else if (c.key == "inletValue") target = &out.inletValue;
             else if (c.key == "refValue") target = &out.refValue;
@@ -1692,6 +1692,22 @@ FieldData read_field_file(const std::string& path, const std::string& name, int 
             else if ((c.key == "uniformValue" || (out.type == "uniformFixedValue" && c.key == "value"))) {
                 // Function1 forms accepted: table ((t v) ...), constant v, bare scalar
                 const auto& tk = c.toks;
+                if (!tk.empty() && (tk[0] == "constant")) {
+                    std::vector<std::string> t2{"uniform"};
+                    for (size_t k = 1; k < tk.size(); ++k) t2.push_back(tk[k]);
+                    ParsedValue pv = parse_value_tokens(t2, mp.nFaces, nComp, path + ": " + pn.key + "/" + c.key);
+                    out.value = std::move(pv.values);
+                    out.hasTimeTable = false;
+                    continue;
+                }
+                if (!tk.empty() && tk[0] != "table" && tk[0] != "(" && !std::isalpha(static_cast<unsigned char>(tk[0][0]))) {
+                    std::vector<std::string> t2{"uniform"};
+                    for (size_t k = 0; k < tk.size(); ++k) t2.push_back(tk[k]);
+                    ParsedValue pv = parse_value_tokens(t2, mp.nFaces, nComp, path + ": " + pn.key + "/" + c.key);
+                    out.value = std::move(pv.values);
+                    out.hasTimeTable = false;
+                    continue;
+                }
                 if (!tk.empty() && tk[0] == "table") {
                     std::vector<double> times, vals;
                     size_t i = 1;
@@ -1699,26 +1715,28 @@ FieldData read_field_file(const std::string& path, const std::string& name, int 
                     while (i < tk.size() && tk[i] != "(") ++i;
                     ++i;  // now inside list of pairs
                     bool ok = true;
-                    while (i < tk.size() && tk[i] == "(") {
-                        ++i;
-                        double t0 = 0.0;
-                        try { t0 = std::stod(tk[i++]); } catch (...) { ok = false; break; }
-                        int nc = nComp;
-                        std::vector<double> v;
-                        if (i < tk.size() && tk[i] == "(") {
-                            ++i; nc = 0;
-                            while (i < tk.size() && tk[i] != ")") { v.push_back(std::stod(tk[i++])); ++nc; }
+                    try {
+                        while (i < tk.size() && tk[i] == "(") {
                             ++i;
-                        } else {
-                            v.push_back(std::stod(tk[i++])); nc = 1;
+                            double t0 = std::stod(tk[i++]);
+                            if (!times.empty() && t0 <= times.back()) { ok = false; break; }
+                            int nc = nComp;
+                            std::vector<double> v;
+                            if (i < tk.size() && tk[i] == "(") {
+                                ++i; nc = 0;
+                                while (i < tk.size() && tk[i] != ")") { v.push_back(std::stod(tk[i++])); ++nc; }
+                                ++i;
+                            } else {
+                                v.push_back(std::stod(tk[i++])); nc = 1;
+                            }
+                            if (nc == nComp || (nComp == 1 && nc == 1)) {
+                                times.push_back(t0);
+                                for (double vv : v) vals.push_back(vv);
+                            } else { ok = false; break; }
+                            if (i < tk.size() && tk[i] == ")") ++i;
+                            while (i < tk.size() && tk[i] == ",") ++i;
                         }
-                        if (nc == nComp || (nComp == 1 && nc == 1)) {
-                            times.push_back(t0);
-                            for (double vv : v) vals.push_back(vv);
-                        } else { ok = false; break; }
-                        if (i < tk.size() && tk[i] == ")") ++i;
-                        while (i < tk.size() && tk[i] == ",") ++i;
-                    }
+                    } catch (...) { ok = false; }
                     if (ok && !times.empty()) {
                         out.hasTimeTable = true; out.timeTableComp = nComp;
                         out.timeTableTimes = times; out.timeTableValues = vals;
