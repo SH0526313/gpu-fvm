@@ -2125,6 +2125,22 @@ void Simulation::momentumSolve(bool finalOuter)
     LduSolveResult rx = ldu_->bicgstab(momView_, Ux_.p, srhsX_.p, prm);
     LduSolveResult ry = ldu_->bicgstab(momView_, Uy_.p, srhsY_.p, prm);
     LduSolveResult rz = ldu_->bicgstab(momView_, Uz_.p, srhsZ_.p, prm);
+    if (std::getenv("FVMCFD_MOM_DEBUG") && curStep_ == 1) {
+        std::vector<float> hr(static_cast<size_t>(nCells_)), hd(static_cast<size_t>(nCells_));
+        std::vector<float> hcx(static_cast<size_t>(nCells_)), hcy(static_cast<size_t>(nCells_)), hcz(static_cast<size_t>(nCells_));
+        srhsX_.dl(hr.data()); mDiag_.dl(hd.data());
+        cx_.dl(hcx.data()); cy_.dl(hcy.data()); cz_.dl(hcz.data());
+        std::vector<int> ord(static_cast<size_t>(nCells_));
+        for (int i = 0; i < nCells_; ++i) ord[static_cast<size_t>(i)] = i;
+        std::partial_sort(ord.begin(), ord.begin() + std::min<size_t>(5, ord.size()), ord.end(),
+                          [&](int a_, int b_) { return std::fabs(hr[static_cast<size_t>(a_)]) > std::fabs(hr[static_cast<size_t>(b_)]); });
+        for (size_t k = 0; k < std::min<size_t>(5, ord.size()); ++k) {
+            const int c = ord[k];
+            std::printf("[mom-dbg] cell %d pos=(%.4g %.4g %.4g) rhsX=%.4g diag=%.4g Ux=?(%.4g) \n", c,
+                        hcx[static_cast<size_t>(c)], hcy[static_cast<size_t>(c)], hcz[static_cast<size_t>(c)],
+                        hr[static_cast<size_t>(c)], hd[static_cast<size_t>(c)], 0.0);
+        }
+    }
     lastUResid_ = std::max(rx.initialResidual, std::max(ry.initialResidual, rz.initialResidual));
     if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
         std::printf("  [mom] it=%d/%d/%d res=%.3e/%.3e/%.3e init=%.3e conv=%d%d%d\n",
