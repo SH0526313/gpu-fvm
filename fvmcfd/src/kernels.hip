@@ -38,6 +38,47 @@ __device__ inline void rot_about_f(float px, float py, float pz, float ax, float
     oz = cz + vz * ca + czv * sa + az * kv * (1.0f - ca);
 }
 namespace fvmcfd {
+
+__device__ inline void cyc_to_owner(const GpuGeom& G, int f, float& x, float& y, float& z)
+{
+    if (G.faceRotAngle != nullptr && G.faceRotAngle[f] != 0.0f) {
+        float rx, ry, rz;
+        rot_vec_f(G.faceRotAxX[f], G.faceRotAxY[f], G.faceRotAxZ[f], -G.faceRotAngle[f], x, y, z, rx, ry, rz);
+        x = rx; y = ry; z = rz;
+    }
+}
+__device__ inline void cyc_to_nei(const GpuGeom& G, int f, float& x, float& y, float& z)
+{
+    if (G.faceRotAngle != nullptr && G.faceRotAngle[f] != 0.0f) {
+        float rx, ry, rz;
+        rot_vec_f(G.faceRotAxX[f], G.faceRotAxY[f], G.faceRotAxZ[f], G.faceRotAngle[f], x, y, z, rx, ry, rz);
+        x = rx; y = ry; z = rz;
+    }
+}
+__device__ inline void tensor_rot_f(float ax, float ay, float az, float ang, const float in[9], float out[9])
+{
+    const float len = sqrtf(ax * ax + ay * ay + az * az);
+    const float inv = len > 0.0f ? 1.0f / len : 0.0f;
+    ax *= inv; ay *= inv; az *= inv;
+    const float ca = cosf(ang), sa = sinf(ang), omc = 1.0f - ca;
+    const float R[9] = { ca + ax*ax*omc, ax*ay*omc - az*sa, ax*az*omc + ay*sa,
+                         ay*ax*omc + az*sa, ca + ay*ay*omc, ay*az*omc - ax*sa,
+                         az*ax*omc - ay*sa, az*ay*omc + ax*sa, ca + az*az*omc };
+    float tmp[9];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            float v = 0.0f;
+            for (int k = 0; k < 3; ++k) v += R[i*3+k] * in[k*3+j];
+            tmp[i*3+j] = v;
+        }
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            float v = 0.0f;
+            for (int k = 0; k < 3; ++k) v += tmp[i*3+k] * R[j*3+k];
+            out[i*3+j] = v;
+        }
+}
+
 namespace {
 
 constexpr int kBlock = 256;
@@ -235,9 +276,11 @@ __global__ void k_phi_from_u(GpuGeom G, const float* Ux, const float* Uy, const 
     if (f < G.nIntFaces) {
         const int own = G.owner[f], nei = G.neighbour[f];
         const float w = G.w[f], omw = 1.0f - w;
-        const float ux = w * Ux[own] + omw * Ux[nei];
-        const float uy = w * Uy[own] + omw * Uy[nei];
-        const float uz = w * Uz[own] + omw * Uz[nei];
+        float nux = Ux[nei], nuy = Uy[nei], nuz = Uz[nei];
+        cyc_to_owner(G, f, nux, nuy, nuz);
+        const float ux = w * Ux[own] + omw * nux;
+        const float uy = w * Uy[own] + omw * nuy;
+        const float uz = w * Uz[own] + omw * nuz;
         fl = ux * G.Sfx[f] + uy * G.Sfy[f] + uz * G.Sfz[f];
     } else {
         const int bf = (int)(f - G.nIntFaces);
@@ -255,9 +298,11 @@ __global__ void k_phi_abs_from_u(GpuGeom G, const float* Ux, const float* Uy, co
     if (f < G.nIntFaces) {
         const int own = G.owner[f], nei = G.neighbour[f];
         const float w = G.w[f], omw = 1.0f - w;
-        const float ux = w * Ux[own] + omw * Ux[nei];
-        const float uy = w * Uy[own] + omw * Uy[nei];
-        const float uz = w * Uz[own] + omw * Uz[nei];
+        float nux = Ux[nei], nuy = Uy[nei], nuz = Uz[nei];
+        cyc_to_owner(G, f, nux, nuy, nuz);
+        const float ux = w * Ux[own] + omw * nux;
+        const float uy = w * Uy[own] + omw * nuy;
+        const float uz = w * Uz[own] + omw * nuz;
         fl = ux * G.Sfx[f] + uy * G.Sfy[f] + uz * G.Sfz[f];
     } else {
         const int bf = (int)(f - G.nIntFaces);
@@ -298,15 +343,19 @@ __global__ void k_phi_hbya(GpuGeom G, const float* Hx, const float* Hy, const fl
     if (f < G.nIntFaces) {
         const int own = G.owner[f], nei = G.neighbour[f];
         const float w = G.w[f], omw = 1.0f - w;
-        const float hx = w * Hx[own] + omw * Hx[nei];
-        const float hy = w * Hy[own] + omw * Hy[nei];
-        const float hz = w * Hz[own] + omw * Hz[nei];
+        float nhx = Hx[nei], nhy = Hy[nei], nhz = Hz[nei];
+        cyc_to_owner(G, f, nhx, nhy, nhz);
+        const float hx = w * Hx[own] + omw * nhx;
+        const float hy = w * Hy[own] + omw * nhy;
+        const float hz = w * Hz[own] + omw * nhz;
         fl = hx * G.Sfx[f] + hy * G.Sfy[f] + hz * G.Sfz[f] - G.phiG[f];
         if (useDdtCorr) {
             // OpenFOAM fvc::ddtCorr(U, phi, Uf) (Euler): rDeltaT*coeff*(phiAbsOld - flux(U_old))
-            const float uox = w * Uox[own] + omw * Uox[nei];
-            const float uoy = w * Uoy[own] + omw * Uoy[nei];
-            const float uoz = w * Uoz[own] + omw * Uoz[nei];
+            float nuox = Uox[nei], nuoy = Uoy[nei], nuoz = Uoz[nei];
+            cyc_to_owner(G, f, nuox, nuoy, nuoz);
+            const float uox = w * Uox[own] + omw * nuox;
+            const float uoy = w * Uoy[own] + omw * nuoy;
+            const float uoz = w * Uoz[own] + omw * nuoz;
             const float fluxUold = uox * G.Sfx[f] + uoy * G.Sfy[f] + uoz * G.Sfz[f];
             const float phiAbsOld = phiOld[f] + phiGoldOld[f];
             const float corr = phiAbsOld - fluxUold;
@@ -333,9 +382,11 @@ __global__ void k_phi_correct(GpuGeom G, const float* phiHbyA, const float* rAU,
         const int own = G.owner[f], nei = G.neighbour[f];
         const float w = G.w[f], omw = 1.0f - w;
         const float rAUf = w * rAU[own] + omw * rAU[nei];
-        const float gpx = w * gradP[0 * G.nCells + own] + omw * gradP[0 * G.nCells + nei];
-        const float gpy = w * gradP[1 * G.nCells + own] + omw * gradP[1 * G.nCells + nei];
-        const float gpz = w * gradP[2 * G.nCells + own] + omw * gradP[2 * G.nCells + nei];
+        float ngx = gradP[0 * G.nCells + nei], ngy = gradP[1 * G.nCells + nei], ngz = gradP[2 * G.nCells + nei];
+        cyc_to_owner(G, f, ngx, ngy, ngz);
+        const float gpx = w * gradP[0 * G.nCells + own] + omw * ngx;
+        const float gpy = w * gradP[1 * G.nCells + own] + omw * ngy;
+        const float gpz = w * gradP[2 * G.nCells + own] + omw * ngz;
         const float diff = G.magSf[f] * G.delta[f] * (p[nei] - p[own])
                          + G.Kx[f] * gpx + G.Ky[f] * gpy + G.Kz[f] * gpz;
         val = phiHbyA[f] - rAUf * diff;
@@ -400,16 +451,25 @@ __global__ void k_grad_vector(GpuGeom G, const float* ux, const float* uy, const
         if (f < G.nIntFaces) {
             const int o = G.owner[f], n = G.neighbour[f];
             const float w = G.w[f], omw = 1.0f - w;
-            vx = w * ux[o] + omw * ux[n];
-            vy = w * uy[o] + omw * uy[n];
-            vz = w * uz[o] + omw * uz[n];
+            float nx = ux[n], ny = uy[n], nz = uz[n];
+            cyc_to_owner(G, f, nx, ny, nz);
+            vx = w * ux[o] + omw * nx;
+            vy = w * uy[o] + omw * ny;
+            vz = w * uz[o] + omw * nz;
+            if (G.owner[f] != P) cyc_to_nei(G, f, vx, vy, vz);
         } else {
             const int bf = f - G.nIntFaces;
             vx = ubx[bf]; vy = uby[bf]; vz = ubz[bf];
         }
         const float m = G.mask[f];
-        const float sgn = (f < G.nIntFaces && G.owner[f] != P) ? -1.0f : 1.0f;
-        const float sx = sgn * G.Sfx[f] * m, sy = sgn * G.Sfy[f] * m, sz = sgn * G.Sfz[f] * m;
+        float sgn = (f < G.nIntFaces && G.owner[f] != P) ? -1.0f : 1.0f;
+        float sx = sgn * G.Sfx[f] * m, sy = sgn * G.Sfy[f] * m, sz = sgn * G.Sfz[f] * m;
+        if (f < G.nIntFaces && G.owner[f] != P && G.faceRotAngle != nullptr && G.faceRotAngle[f] != 0.0f) {
+            float rx, ry, rz;
+            rot_vec_f(G.faceRotAxX[f], G.faceRotAxY[f], G.faceRotAxZ[f], G.faceRotAngle[f],
+                      G.Sfx[f], G.Sfy[f], G.Sfz[f], rx, ry, rz);
+            sx = -rx * m; sy = -ry * m; sz = -rz * m;
+        }
         g[0][0] += sx * vx; g[0][1] += sy * vx; g[0][2] += sz * vx;
         g[1][0] += sx * vy; g[1][1] += sy * vy; g[1][2] += sz * vy;
         g[2][0] += sx * vz; g[2][1] += sy * vz; g[2][2] += sz * vz;
@@ -438,6 +498,8 @@ __global__ void k_limit_grad_u(GpuGeom G, const float* Ux, const float* Uy, cons
         if (f < G.nIntFaces) {
             const int N = (G.owner[f] == P) ? G.neighbour[f] : G.owner[f];
             v[0] = Ux[N]; v[1] = Uy[N]; v[2] = Uz[N];
+            if (G.owner[f] == P) cyc_to_owner(G, f, v[0], v[1], v[2]);
+            else cyc_to_nei(G, f, v[0], v[1], v[2]);
         } else {
             const int bf = f - G.nIntFaces;
             v[0] = Ubx[bf]; v[1] = Uby[bf]; v[2] = Ubz[bf];
@@ -540,20 +602,29 @@ __global__ void k_momentum_assemble(GpuGeom G, GpuU U, const float* phi,
             d += D;
             aPN -= D;
             // non-orthogonal correction (explicit)
-            const float gxx = w * gradU[(0 * 3 + 0) * n + o] + (1.0f - w) * gradU[(0 * 3 + 0) * n + nb];
-            const float gxy = w * gradU[(0 * 3 + 1) * n + o] + (1.0f - w) * gradU[(0 * 3 + 1) * n + nb];
-            const float gxz = w * gradU[(0 * 3 + 2) * n + o] + (1.0f - w) * gradU[(0 * 3 + 2) * n + nb];
-            const float gyx = w * gradU[(1 * 3 + 0) * n + o] + (1.0f - w) * gradU[(1 * 3 + 0) * n + nb];
-            const float gyy = w * gradU[(1 * 3 + 1) * n + o] + (1.0f - w) * gradU[(1 * 3 + 1) * n + nb];
-            const float gyz = w * gradU[(1 * 3 + 2) * n + o] + (1.0f - w) * gradU[(1 * 3 + 2) * n + nb];
-            const float gzx = w * gradU[(2 * 3 + 0) * n + o] + (1.0f - w) * gradU[(2 * 3 + 0) * n + nb];
-            const float gzy = w * gradU[(2 * 3 + 1) * n + o] + (1.0f - w) * gradU[(2 * 3 + 1) * n + nb];
-            const float gzz = w * gradU[(2 * 3 + 2) * n + o] + (1.0f - w) * gradU[(2 * 3 + 2) * n + nb];
+            float nbG[9], nbR[9];
+            for (int ii = 0; ii < 3; ++ii) for (int jj = 0; jj < 3; ++jj) nbG[ii * 3 + jj] = gradU[(ii * 3 + jj) * n + nb];
+            if (G.faceRotAngle != nullptr && G.faceRotAngle[f] != 0.0f)
+                tensor_rot_f(G.faceRotAxX[f], G.faceRotAxY[f], G.faceRotAxZ[f], -G.faceRotAngle[f], nbG, nbR);
+            else for (int ii = 0; ii < 9; ++ii) nbR[ii] = nbG[ii];
+            const float gxx = w * gradU[(0 * 3 + 0) * n + o] + (1.0f - w) * nbR[0];
+            const float gxy = w * gradU[(0 * 3 + 1) * n + o] + (1.0f - w) * nbR[1];
+            const float gxz = w * gradU[(0 * 3 + 2) * n + o] + (1.0f - w) * nbR[2];
+            const float gyx = w * gradU[(1 * 3 + 0) * n + o] + (1.0f - w) * nbR[3];
+            const float gyy = w * gradU[(1 * 3 + 1) * n + o] + (1.0f - w) * nbR[4];
+            const float gyz = w * gradU[(1 * 3 + 2) * n + o] + (1.0f - w) * nbR[5];
+            const float gzx = w * gradU[(2 * 3 + 0) * n + o] + (1.0f - w) * nbR[6];
+            const float gzy = w * gradU[(2 * 3 + 1) * n + o] + (1.0f - w) * nbR[7];
+            const float gzz = w * gradU[(2 * 3 + 2) * n + o] + (1.0f - w) * nbR[8];
             float cx = nuF * (G.Kx[f] * gxx + G.Ky[f] * gxy + G.Kz[f] * gxz);
             float cy = nuF * (G.Kx[f] * gyx + G.Ky[f] * gyy + G.Kz[f] * gyz);
             float cz = nuF * (G.Kx[f] * gzx + G.Ky[f] * gzy + G.Kz[f] * gzz);
             if (isOwn) { rx += cx; ry += cy; rz += cz; }
-            else { rx -= cx; ry -= cy; rz -= cz; }
+            else {
+                float ncx = cx, ncy = cy, ncz = cz;
+                cyc_to_nei(G, f, ncx, ncy, ncz);
+                rx -= ncx; ry -= ncy; rz -= ncz;
+            }
             // explicit div(nuEff*dev2(T(grad(U)))) term (OpenFOAM divDevTauCorr):
             // RHS += nuEff*((gradU)^T - 2/3 tr I).Sf  (outward flux sign)
             {
@@ -563,7 +634,9 @@ __global__ void k_momentum_assemble(GpuGeom G, GpuU U, const float* phi,
                 const float t0 = gxx * G.Sfx[f] + gyx * G.Sfy[f] + gzx * G.Sfz[f] - c23 * G.Sfx[f];
                 const float t1 = gxy * G.Sfx[f] + gyy * G.Sfy[f] + gzy * G.Sfz[f] - c23 * G.Sfy[f];
                 const float t2 = gxz * G.Sfx[f] + gyz * G.Sfy[f] + gzz * G.Sfz[f] - c23 * G.Sfz[f];
-                rx += sgn * nuF * t0; ry += sgn * nuF * t1; rz += sgn * nuF * t2;
+                float v0 = sgn * nuF * t0, v1 = sgn * nuF * t1, v2 = sgn * nuF * t2;
+                if (!isOwn) cyc_to_nei(G, f, v0, v1, v2);
+                rx += v0; ry += v1; rz += v2;
             }
             // linearUpwind explicit correction
             if (convScheme == 2) {
@@ -585,10 +658,25 @@ __global__ void k_momentum_assemble(GpuGeom G, GpuU U, const float* phi,
                 const float ex = F * (gradU[(0 * 3 + 0) * n + up] * dx + gradU[(0 * 3 + 1) * n + up] * dy + gradU[(0 * 3 + 2) * n + up] * dz);
                 const float ey = F * (gradU[(1 * 3 + 0) * n + up] * dx + gradU[(1 * 3 + 1) * n + up] * dy + gradU[(1 * 3 + 2) * n + up] * dz);
                 const float ez = F * (gradU[(2 * 3 + 0) * n + up] * dx + gradU[(2 * 3 + 1) * n + up] * dy + gradU[(2 * 3 + 2) * n + up] * dz);
-                if (isOwn) { rx -= ex; ry -= ey; rz -= ez; }
-                else { rx += ex; ry += ey; rz += ez; }
+                float exx = ex, eyy = ey, ezz = ez;
+                if (isOwn && up == nb) cyc_to_owner(G, f, exx, eyy, ezz);
+                if (!isOwn && up == o) cyc_to_nei(G, f, exx, eyy, ezz);
+                if (isOwn) { rx -= exx; ry -= eyy; rz -= ezz; }
+                else { rx += exx; ry += eyy; rz += ezz; }
             }
             if (isOwn) upper[f] = aPN; else lower[f] = aPN;
+            if (G.faceRotAngle != nullptr && G.faceRotAngle[f] != 0.0f && aPN != 0.0f) {
+                // deferred correction of the rotational coupling: matrix uses scalar aPN*U_other
+                if (isOwn) {
+                    float nx = U.x[nb], ny = U.y[nb], nz = U.z[nb];
+                    cyc_to_owner(G, f, nx, ny, nz);
+                    rx += aPN * (U.x[nb] - nx); ry += aPN * (U.y[nb] - ny); rz += aPN * (U.z[nb] - nz);
+                } else {
+                    float oxx = U.x[o], oyy = U.y[o], ozz = U.z[o];
+                    cyc_to_nei(G, f, oxx, oyy, ozz);
+                    rx += aPN * (U.x[o] - oxx); ry += aPN * (U.y[o] - oyy); rz += aPN * (U.z[o] - ozz);
+                }
+            }
         } else {
             const int bf = f - G.nIntFaces;
             const float F = phi[f];
@@ -697,9 +785,11 @@ __global__ void k_pressure_assemble(GpuGeom G, const float* rAU, const float* ph
             const float w = G.w[f];
             const float rAUf = w * rAU[o] + (1.0f - w) * rAU[nb];
             const float a = rAUf * G.magSf[f] * G.delta[f];
-            const float gpx = w * gradP[0 * n + o] + (1.0f - w) * gradP[0 * n + nb];
-            const float gpy = w * gradP[1 * n + o] + (1.0f - w) * gradP[1 * n + nb];
-            const float gpz = w * gradP[2 * n + o] + (1.0f - w) * gradP[2 * n + nb];
+            float ngx = gradP[0 * n + nb], ngy = gradP[1 * n + nb], ngz = gradP[2 * n + nb];
+            cyc_to_owner(G, f, ngx, ngy, ngz);
+            const float gpx = w * gradP[0 * n + o] + (1.0f - w) * ngx;
+            const float gpy = w * gradP[1 * n + o] + (1.0f - w) * ngy;
+            const float gpz = w * gradP[2 * n + o] + (1.0f - w) * ngz;
             const float corr = rAUf * (G.Kx[f] * gpx + G.Ky[f] * gpy + G.Kz[f] * gpz);
             dp += a;
             if (isOwn) {
@@ -771,9 +861,11 @@ __global__ void k_scalar_assemble(GpuGeom G, GpuS S, const float* phi,
             const float gam = w * diffCell[o] + (1.0f - w) * diffCell[nb];
             const float D = gam * G.magSf[f] * G.delta[f];
             d += D; aPN -= D;
-            const float gx = w * gradPhi[0 * n + o] + (1.0f - w) * gradPhi[0 * n + nb];
-            const float gy = w * gradPhi[1 * n + o] + (1.0f - w) * gradPhi[1 * n + nb];
-            const float gz = w * gradPhi[2 * n + o] + (1.0f - w) * gradPhi[2 * n + nb];
+            float ngx2 = gradPhi[0 * n + nb], ngy2 = gradPhi[1 * n + nb], ngz2 = gradPhi[2 * n + nb];
+            cyc_to_owner(G, f, ngx2, ngy2, ngz2);
+            const float gx = w * gradPhi[0 * n + o] + (1.0f - w) * ngx2;
+            const float gy = w * gradPhi[1 * n + o] + (1.0f - w) * ngy2;
+            const float gz = w * gradPhi[2 * n + o] + (1.0f - w) * ngz2;
             const float corr = gam * (G.Kx[f] * gx + G.Ky[f] * gy + G.Kz[f] * gz);
             if (isOwn) r += corr; else r -= corr;
             if (isOwn) upper[f] = aPN; else lower[f] = aPN;

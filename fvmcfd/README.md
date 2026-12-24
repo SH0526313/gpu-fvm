@@ -179,6 +179,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **已知限制（rotcyc-review P0，未做）**：vector/tensor 场跨旋转 cyclic 面的插值未旋转（U、gradU、gradP、H 等 kernel / `k_grad_vector` / `k_limit_grad_u`）；隐式动量耦合是标量 LDU，无法表示 3×3 旋转块；动网格下 rotation 描述符不会随平移更新。旋转 cyclic 目前只在**标量/正交导热**算例验证过（圆环 T 导热 ✓），矢量流场请勿依赖。
 
+
+**旋转 cyclic 矢量场支持（2026-12-24）**：按 rotcyc-review P0 补齐（kernel 内 `cyc_to_owner`/`cyc_to_nei`/`tensor_rot_f`）——跨旋转面 neighbour 侧矢量/张量旋转到对面帧：`phi_from_u`/`phi_abs_from_u`（U）、`phi_hbya`（H、U_old）、`phi_correct`/`pressure_assemble`（gradP）、`scalar_assemble`（gradPhi）、`momentum_assemble`（gradU 张量、dev2、linearUpwind ex、nonOrth 向量）、`grad_vector`（面值+法向）、`limit_grad_u`（邻值）、`grad_scalar`（法向）。隐式动量耦合（标量 LDU）用 deferred correction：`rhs += aPN*(U_N − R(−θ)U_N)`（owner 行）/`aPN*(U_O − R(θ)U_O)`（neighbour 行）；`k_hbya` 保持矩阵自带的未旋转 U_N。验证：环形扇区固体刚体旋转（内外壁 fixedValue 切向 ω×r，p=0.5r²）→ max|U−ω×r| = 0.002（各单元均匀，缝处不再偏）✓；标量导热 T=[0.186,0.471,0.7088,0.9128] 不变 ✓；回归 3 例 PASS。仍剩：动网格下 rotation 描述符不随平移更新（P1-5）；deferred correction 为迭代近似（非精确 3×3 块耦合）。
+
 ## 3. 命令行
 
 ```
