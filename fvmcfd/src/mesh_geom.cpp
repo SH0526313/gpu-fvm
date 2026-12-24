@@ -287,8 +287,14 @@ MeshGeom computeMeshGeom(const PolyMesh& mesh)
         const int nCf = end - begin;
         if (nCf < 4) fail("cell " + std::to_string(c) + " has fewer than 4 faces");
 
+        auto shiftedFaceCentre = [&](int f) -> Vec3 {
+            Vec3 cf = geom.faceCentre[f];
+            if (f < nInternal && mesh.owner[f] != c && f < static_cast<int>(mesh.faceShift.size()))
+                cf = cf - mesh.faceShift[f];   // neighbour side: periodic image of the face
+            return cf;
+        };
         Vec3 rc{0.0, 0.0, 0.0};
-        for (int k = begin; k < end; ++k) rc = rc + geom.faceCentre[geom.cfFaces[k]];
+        for (int k = begin; k < end; ++k) rc = rc + shiftedFaceCentre(geom.cfFaces[k]);
         rc = rc * (1.0 / static_cast<double>(nCf));
 
         double vSum = 0.0;
@@ -297,13 +303,15 @@ MeshGeom computeMeshGeom(const PolyMesh& mesh)
             const int f = geom.cfFaces[k];
             // Orientation relative to this cell: owner as-is, neighbour reversed.
             const double sgn = (mesh.owner[f] == c) ? 1.0 : -1.0;
-            const Vec3 rf = geom.faceCentre[f];
+            const Vec3 sh = (f < nInternal && mesh.owner[f] != c && f < static_cast<int>(mesh.faceShift.size()))
+                                ? mesh.faceShift[f] : Vec3{0.0, 0.0, 0.0};
+            const Vec3 rf = geom.faceCentre[f] - sh;
             const int s = mesh.faceStart[f];
             const int e = mesh.faceStart[f + 1];
             for (int j = s; j < e; ++j) {
                 const int next = (j + 1 == e) ? s : j + 1;
-                const Vec3 v0 = mesh.points[mesh.faceVerts[j]];
-                const Vec3 v1 = mesh.points[mesh.faceVerts[next]];
+                const Vec3 v0 = mesh.points[mesh.faceVerts[j]] - sh;
+                const Vec3 v1 = mesh.points[mesh.faceVerts[next]] - sh;
                 const double vol = sgn * dot(rf - rc, cross(v0 - rc, v1 - rc)) / 6.0;
                 vSum += vol;
                 cAcc = cAcc + (rc + rf + v0 + v1) * (vol * 0.25);
@@ -331,7 +339,8 @@ MeshGeom computeMeshGeom(const PolyMesh& mesh)
         const bool internal = (f < nInternal);
 
         const int nei = internal ? mesh.neighbour[f] : own;
-        const Vec3& cNei = internal ? geom.cellCentre[nei] : cf;
+        Vec3 cNei = internal ? geom.cellCentre[nei] : cf;
+        if (internal && f < static_cast<int>(mesh.faceShift.size())) cNei = cNei + mesh.faceShift[f];
         const Vec3 d = internal ? (cNei - cOwn) : (cf - cOwn);
         const double dm = mag(d);
         if (!(dm > 0.0) || !std::isfinite(dm)) {

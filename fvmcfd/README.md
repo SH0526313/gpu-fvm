@@ -94,6 +94,13 @@ fan1
 
 **cellZones 选区（2026-12-24）**：`foam_io` 读 `constant/polyMesh/cellZones`（cellLabels 列表，格式同 OpenFOAM）；`momentumSource/porousSource/fanSource` 都支持 `cellZone <name>;` 替代 box。选区以 per-source per-cell mask（int，nSrc×nCells）送 GPU kernel（`launch_momentum_source_sel` / `launch_porous_source_sel`）。测试：cavity 写 cellZones all=1024 格 + momentumSource cellZone all force (0 1 0) → Umax 1.015、mean 0.445（box 版同盒结果逐位一致：25.3046/7.2692）。
 
+
+**cyclic（平移、1对1）已做（2026-12-24）**：`foam_io` 的 `merge_cyclic_patches()` 把一对 `type cyclic` 且有 `neighbourPatch` 的 patch（face 数相同、面心按平移匹配并校验顶点集）合并进 internal faces：合并面沿用 A 面顶点（法向= owner→periodic-neighbour），owner=owner(A)、neighbour=owner(B)；每合并面在 `PolyMesh.faceShift` 记 `-平移向量`，`mesh_geom` 用它算 B 侧 cellVolume/cellCentre（面用周期镜像）以及 delta/weight/nonOrth（把 neighbour 中心平移后算 d）。
+测试：20×8 周期通道（x=0/1 cyclic，y=0/0.2 noSlip，z 1 层 empty）+ 全域 momentumSource：收敛后 y 向 mean Ux = [0.06247, 0.15615, 0.2186, 0.24982, …] 与一维离散 Poiseuille 精确解 [0.0625,0.15625,0.21875,0.25] 一致（x 向均匀到 1e-7），M=5000 步收敛。
+限制/未做：只支持纯平移 cyclic；旋转 cyclic 与 cyclicAMI 未做；`writePolyMesh` 不持久化 `faceShift`（---fields-dir 重启会丢周期几何，需重读原网格或补持久化）；GPU 侧 faceCentre 未平移，cellLimited grad / linearUpwind 在合并面上的修正可能近似（P1 待修）；合并后 cyclic patch 名从 mesh 里消失（forceCoeffs 指向它们会报错）。
+
+**性能（2026-12-24 perf 子代理，逐位回归 6 案例 0 diff）**：fanSource 投影改设备端归约（每 fan 一个 block，只 D2H nFan 个 double），压力组装直接写 pAface（删全量 negate_copy），kOmegaSST 不再重复 gradU；fan 投影微基准 1.04ms→0.10ms/outer。
+
 ## 3. 命令行
 
 ```

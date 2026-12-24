@@ -602,7 +602,8 @@ __global__ void k_update_u(GpuGeom G, const float* Hx, const float* Hy, const fl
 
 __global__ void k_pressure_assemble(GpuGeom G, const float* rAU, const float* phiHbyA,
                                     const float* vfP, const float* refP, const float* gradP,
-                                    float* diag, float* upper, float* lower, float* rhs)
+                                    float* diag, float* upper, float* lower, float* rhs,
+                                    float* aface)
 {
     const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (P >= G.nCells) return;
@@ -622,7 +623,11 @@ __global__ void k_pressure_assemble(GpuGeom G, const float* rAU, const float* ph
             const float gpz = w * gradP[2 * n + o] + (1.0f - w) * gradP[2 * n + nb];
             const float corr = rAUf * (G.Kx[f] * gpx + G.Ky[f] * gpy + G.Kz[f] * gpz);
             dp += a;
-            if (isOwn) { upper[f] = -a; rp += -phiHbyA[f] + corr; }
+            if (isOwn) {
+                upper[f] = -a;
+                if (aface) aface[f] = a;   // AGMG sign convention: A*x = diag*x - aface*x_nb
+                rp += -phiHbyA[f] + corr;
+            }
             else { lower[f] = -a; rp += phiHbyA[f] - corr; }
         } else {
             const int bf = f - G.nIntFaces;
@@ -1235,10 +1240,11 @@ void launch_update_u(const GpuGeom& G, const float* Hx, const float* Hy, const f
 
 void launch_pressure_assemble(const GpuGeom& G, const float* rAU, const float* phiHbyA,
                               const float* vfP, const float* refP, const float* gradP,
-                              float* diag, float* upper, float* lower, float* rhs)
+                              float* diag, float* upper, float* lower, float* rhs,
+                              float* aface)
 {
     k_pressure_assemble<<<gridFor(G.nCells), kBlock>>>(G, rAU, phiHbyA, vfP, refP, gradP,
-                                                       diag, upper, lower, rhs);
+                                                       diag, upper, lower, rhs, aface);
 }
 
 void launch_pin_pressure(float* diag, float* rhs, int refCell, float refValue)
@@ -1474,6 +1480,39 @@ void launch_porous_source_sel(const GpuGeom& G, const float* spec, const int* se
 {
     if (nSrc <= 0) return;
     k_porous_source_sel<<<gridFor(G.nCells), kBlock>>>(G, spec, sel, nSrc, mu, rho, Ux, Uy, Uz, diag);
+}
+
+// Per-fan projection sum: one block per fan, grid-stride over the fan's cells,
+// block tree reduction in double. Replaces the old 3*nCells host download.
+__global__ void k_fan_projection(const int* fanOff, const int* fanIdx, const double* fanVol,
+                                 const float* Ux, const float* Uy, const float* Uz,
+                                 const double* axes, int nFan, double* out)
+{
+    const int k = (int)blockIdx.x;
+    if (k >= nFan) return;
+    const double ax = axes[3 * k], ay = axes[3 * k + 1], az = axes[3 * k + 2];
+    double sum = 0.0;
+    for (int t = fanOff[k] + (int)threadIdx.x; t < fanOff[k + 1]; t += (int)blockDim.x) {
+        const int c = fanIdx[t];
+        sum += (static_cast<double>(Ux[c]) * ax + static_cast<double>(Uy[c]) * ay +
+                static_cast<double>(Uz[c]) * az) * fanVol[t];
+    }
+    __shared__ double sm[256];
+    sm[threadIdx.x] = sum;
+    __syncthreads();
+    for (int s = 128; s > 0; s >>= 1) {
+        if ((int)threadIdx.x < s) sm[threadIdx.x] += sm[threadIdx.x + s];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) out[k] = sm[0];
+}
+
+void launch_fan_projection(const int* fanOff, const int* fanIdx, const double* fanVol,
+                           const float* Ux, const float* Uy, const float* Uz,
+                           const double* axes, int nFan, double* out)
+{
+    if (nFan <= 0) return;
+    k_fan_projection<<<nFan, 256>>>(fanOff, fanIdx, fanVol, Ux, Uy, Uz, axes, nFan, out);
 }
 
 }  // namespace fvmcfd

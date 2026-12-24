@@ -464,6 +464,8 @@ private:
     std::vector<double> fanVbox_;
     std::vector<float> fanSpec_;
     DBuf<float> fanSpecD_;
+    DBuf<int> fanOffD_, fanIdxD_;           // CSR of fan -> selected cells
+    DBuf<double> fanVolD_, fanAxesD_, fanUnD_;
     std::vector<int> srcSel_, porSel_, fanSel_;
     DBuf<int> srcSelD_, porSelD_, fanSelD_;
 
@@ -523,6 +525,11 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
     nInt_ = fc.mesh.nInternalFaces;
     nBF_ = nFaces_ - nInt_;
     if (nCells_ <= 0 || nBF_ < 0) throw std::runtime_error("invalid mesh");
+    if (std::getenv("FVMCFD_DEBUG_VOL")) {
+        double sv = 0.0; for (double v : mg_.cellVolume) sv += v;
+        std::printf("[dbg-vol] nCells=%d sumV=%.8g V[0]=%.6g V[last]=%.6g C[0].x=%.6g C[last].x=%.6g\n",
+                    nCells_, sv, mg_.cellVolume[0], mg_.cellVolume[nCells_ - 1], mg_.cellCentre[0].x, mg_.cellCentre[nCells_ - 1].x);
+    }
 
     if (!fc.transport.hasNu || fc.transport.nu <= 0.0) {
         throw std::runtime_error("missing/invalid nu in constant/physicalProperties");
@@ -795,6 +802,21 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
                 for (int c : fanCells_[k]) fanSel_[k * (size_t)nCells_ + (size_t)c] = 1;
             }
             fanSpecD_.up(fanSpec_); fanSelD_.up(fanSel_);
+            // CSR (fan -> cells + cell volumes in double) and per-fan axes for the
+            // device-side projection sum: drops the per-outer 3*nCells D2H download.
+            {
+                std::vector<int> fanOff(1, 0), fanIdx;
+                std::vector<double> fanVol, fanAxes;
+                fanAxes.reserve(3 * fan_.size());
+                for (size_t k = 0; k < fan_.size(); ++k) {
+                    for (int c : fanCells_[k]) { fanIdx.push_back(c); fanVol.push_back(mg_.cellVolume[c]); }
+                    fanOff.push_back(static_cast<int>(fanIdx.size()));
+                    fanAxes.push_back(fan_[k].axis.x); fanAxes.push_back(fan_[k].axis.y); fanAxes.push_back(fan_[k].axis.z);
+                }
+                fanOffD_.up(fanOff); fanIdxD_.up(fanIdx);
+                fanVolD_.up(fanVol); fanAxesD_.up(fanAxes);
+                fanUnD_.alloc(fan_.size(), false);
+            }
         }
         if (!porSpec_.empty()) { porSpecD_.up(porSpec_); porSelD_.up(porSel_); }
     }
@@ -1151,7 +1173,7 @@ void Simulation::correctPhiForMesh()
     launch_fill(rAU_.p, 1.0f, nCells_);
     launch_fill(gP_.p, 0.0f, 3LL * nCells_);
     launch_pressure_assemble(G_, rAU_.p, phiHbyA_.p, pcorrVf_.p, pcorrZero_.p, gP_.p,
-                             pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p);
+                             pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p);
     if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, 0.0f);
     launch_fill(pcorr_.p, 0.0f, nCells_);
     LduSolverParams prm;
@@ -1159,7 +1181,6 @@ void Simulation::correctPhiForMesh()
     prm.tolerance = opt_.absTol;
     prm.relTol = 1e-4;
     if (useAgmg_ && agmg_) {
-        launch_negate_copy(pUpper_.p, pAface_.p, nInt_);
         AgmgParams ap;
         ap.maxCycles = 16;
         ap.tolerance = opt_.absTol;
@@ -1248,21 +1269,20 @@ void Simulation::momentumSolve(bool finalOuter)
     launch_momentum_assemble(G_, U, phi_.p, gU_.p, gP_.p, nuEff_.p, nutB_.p, static_cast<float>(nu_),
                              dt, backward_, convUe_, relax, steady_ ? 1 : 0,
                              mDiag_.p, mUpper_.p, mLower_.p, mRhsX_.p, mRhsY_.p, mRhsZ_.p);
-    launch_make_solve_rhs(G_, mRhsX_.p, mRhsY_.p, mRhsZ_.p, gP_.p, srhsX_.p, srhsY_.p, srhsZ_.p);
     if (!srcSpec_.empty())
-        launch_momentum_source_sel(G_, srcSpecD_.p, srcSelD_.p, static_cast<int>(srcSpec_.size() / 9), srhsX_.p, srhsY_.p, srhsZ_.p);
+        launch_momentum_source_sel(G_, srcSpecD_.p, srcSelD_.p, static_cast<int>(srcSpec_.size() / 9), mRhsX_.p, mRhsY_.p, mRhsZ_.p);
     if (!porSpec_.empty())
         launch_porous_source_sel(G_, porSpecD_.p, porSelD_.p, static_cast<int>(porSpec_.size() / 8), static_cast<float>(rho_ * nu_), static_cast<float>(rho_), Ux_.p, Uy_.p, Uz_.p, mDiag_.p);
     if (!fan_.empty()) {
-        std::vector<float> hx(nCells_), hy(nCells_), hz(nCells_);
-        Ux_.dl(hx.data()); Uy_.dl(hy.data()); Uz_.dl(hz.data());
-        for (size_t k = 0; k < fan_.size(); ++k) {
+        const int nFan = static_cast<int>(fan_.size());
+        launch_fan_projection(fanOffD_.p, fanIdxD_.p, fanVolD_.p, Ux_.p, Uy_.p, Uz_.p,
+                              fanAxesD_.p, nFan, fanUnD_.p);
+        std::vector<double> hUn(static_cast<size_t>(nFan));
+        fanUnD_.dl(hUn.data());
+        for (int k = 0; k < nFan; ++k) {
             const FanSourceSettings& fs = fan_[k];
-            double sum = 0.0;
-            for (int c : fanCells_[k])
-                sum += (hx[c] * fs.axis.x + hy[c] * fs.axis.y + hz[c] * fs.axis.z) * mg_.cellVolume[c];
             const double Vb = fanVbox_[k];
-            const double Un = (Vb > 0.0) ? (sum / Vb) : 0.0;
+            const double Un = (Vb > 0.0) ? (hUn[k] / Vb) : 0.0;
             const double Q = fs.area * Un;
             const double dp = fs.isJump
                 ? -(static_cast<double>(rho_ * nu_) * fs.d + 0.5 * rho_ * fs.f * std::fabs(Un)) * Un
@@ -1274,8 +1294,9 @@ void Simulation::momentumSolve(bool finalOuter)
             q[8] = static_cast<float>(fd * fs.axis.z);
         }
         fanSpecD_.up(fanSpec_);
-        launch_momentum_source_sel(G_, fanSpecD_.p, fanSelD_.p, static_cast<int>(fan_.size()), srhsX_.p, srhsY_.p, srhsZ_.p);
+        launch_momentum_source_sel(G_, fanSpecD_.p, fanSelD_.p, static_cast<int>(fan_.size()), mRhsX_.p, mRhsY_.p, mRhsZ_.p);
     }
+    launch_make_solve_rhs(G_, mRhsX_.p, mRhsY_.p, mRhsZ_.p, gP_.p, srhsX_.p, srhsY_.p, srhsZ_.p);
     LduSolverParams prm;
     prm.maxIter = opt_.maxIterU;
     prm.tolerance = opt_.absTol;
@@ -1322,7 +1343,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     if (steadyPRelax) launch_copy(p_.p, pOldRelax_.p, nCells_);
     for (int no = 0; no <= nNonOrthe_; ++no) {
     launch_pressure_assemble(G_, rAU_.p, phiHbyA_.p, vfP_.p, refP_.p, gP_.p,
-                             pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p);
+                             pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p);
     if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, pRefValue_);
 
     LduSolverParams prm;
@@ -1330,7 +1351,6 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     prm.tolerance = opt_.absTol;
     prm.relTol = (finalOuter && finalCorrector) ? pFinalRelTol_ : pRelTol_;
     if (useAgmg_ && agmg_) {
-        launch_negate_copy(pUpper_.p, pAface_.p, nInt_);
         AgmgParams ap;
         ap.maxCycles = std::min(opt_.maxIterP, 80);
         ap.tolerance = opt_.absTol;
@@ -1484,7 +1504,7 @@ void Simulation::computeForces(double& CL, double& CD, double& Cm)
     CL = CD = Cm = 0.0;
     if (!force_.enabled || nBF_ <= 0) return;
     G_ = buildGeomView();
-    gradUCompute();
+    if (model_ != 1) gradUCompute();   // kOmegaSST path already recomputed gradU for the final U
     launch_force_faces(G_, pb_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p,
                        gU_.p, nuEff_.p, nutB_.p, static_cast<float>(nu_),
                        static_cast<float>(rho_), cofR_.p, forceMask_.p, 0,

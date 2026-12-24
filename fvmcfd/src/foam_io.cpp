@@ -603,6 +603,7 @@ void read_boundary(const std::string& path, PolyMesh& mesh)
             if (e.key == "type") { p.type = node_word(e, path); hasType = true; }
             else if (e.key == "nFaces") { p.nFaces = static_cast<int>(node_int(e, path)); hasNFaces = true; }
             else if (e.key == "startFace") { p.startFace = static_cast<int>(node_int(e, path)); hasStart = true; }
+            else if (e.key == "neighbourPatch") { p.neighbourPatch = node_word(e, path); }
             // inGroups, physicalType, ... ignored
         }
         if (!hasType) fail(path, "patch '" + name + "': missing 'type'");
@@ -613,6 +614,222 @@ void read_boundary(const std::string& path, PolyMesh& mesh)
     expect_char(lx, path, ')', "after patch list");
 }
 
+
+// Merge 1-to-1 cyclic patch pairs into internal faces (translation-cyclic).
+// The paired boundary faces are removed from the patch list and appended to the
+// internal face set: face A keeps its vertices (normal points from owner A to owner B).
+void merge_cyclic_patches(PolyMesh& m, const std::string& ctx)
+{
+    const int nInt0 = static_cast<int>(m.neighbour.size());
+    if (nInt0 > m.nFaces || static_cast<int>(m.owner.size()) != m.nFaces)
+        fail(ctx, "cyclic merge: owner/neighbour do not match the face count");
+
+    // Validate patch ranges and build a face -> patch map before indexing anything.
+    std::vector<char> cycFace(static_cast<size_t>(m.nFaces), 0);
+    std::vector<int> facePatch(static_cast<size_t>(m.nFaces), -1);
+    for (size_t i = 0; i < m.patches.size(); ++i) {
+        const PolyMesh::Patch& p = m.patches[i];
+        if (p.nFaces < 0 || p.startFace < nInt0 ||
+            static_cast<long long>(p.startFace) + p.nFaces > m.nFaces)
+            fail(ctx, "patch '" + p.name + "': face range outside the boundary faces");
+        for (int f = p.startFace; f < p.startFace + p.nFaces; ++f) {
+            if (facePatch[static_cast<size_t>(f)] != -1)
+                fail(ctx, "patch '" + p.name + "': face " + std::to_string(f) +
+                               " is already covered by patch '" +
+                               m.patches[static_cast<size_t>(facePatch[static_cast<size_t>(f)])].name + "'");
+            facePatch[static_cast<size_t>(f)] = static_cast<int>(i);
+            if (p.type == "cyclic") cycFace[static_cast<size_t>(f)] = 1;
+        }
+    }
+    for (size_t i = 0; i < m.patches.size(); ++i)
+        for (size_t j = i + 1; j < m.patches.size(); ++j)
+            if (m.patches[i].name == m.patches[j].name)
+                fail(ctx, "duplicate patch name '" + m.patches[i].name + "'");
+
+    struct Pair { int a, b; };
+    std::vector<Pair> pairs;
+    bool anyCyclic = false;
+    for (size_t i = 0; i < m.patches.size(); ++i) {
+        const PolyMesh::Patch& p = m.patches[i];
+        if (p.type != "cyclic") continue;
+        anyCyclic = true;
+        if (p.neighbourPatch.empty())
+            fail(ctx, "cyclic patch '" + p.name + "' has no neighbourPatch");
+        int ib = -1;
+        for (size_t j = 0; j < m.patches.size(); ++j)
+            if (m.patches[j].name == p.neighbourPatch) { ib = static_cast<int>(j); break; }
+        if (ib < 0)
+            fail(ctx, "cyclic patch '" + p.name + "': neighbourPatch '" + p.neighbourPatch + "' not found");
+        if (ib == static_cast<int>(i))
+            fail(ctx, "cyclic patch '" + p.name + "' names itself as neighbourPatch");
+        const PolyMesh::Patch& q = m.patches[static_cast<size_t>(ib)];
+        if (q.type != "cyclic" || q.neighbourPatch != p.name)
+            fail(ctx, "cyclic patch '" + p.name + "' is not paired reciprocally with '" + q.name + "'");
+        if (static_cast<int>(i) < ib) pairs.push_back({static_cast<int>(i), ib});
+    }
+    if (!anyCyclic) return;
+
+    auto faceCentre = [&](int f) -> Vec3 {
+        const int s = m.faceStart[f], e = m.faceStart[f + 1];
+        double cx = 0.0, cy = 0.0, cz = 0.0;
+        for (int j = s; j < e; ++j) { const Vec3& q = m.points[m.faceVerts[j]]; cx += q.x; cy += q.y; cz += q.z; }
+        const double n = std::max(1, e - s);
+        return Vec3{cx / n, cy / n, cz / n};
+    };
+    auto faceArea = [&](int f) -> Vec3 {
+        const int s = m.faceStart[f], e = m.faceStart[f + 1];
+        Vec3 c{0, 0, 0};
+        for (int j = s; j < e; ++j) c = c + m.points[m.faceVerts[j]];
+        c = c * (1.0 / static_cast<double>(e - s));
+        Vec3 sf{0, 0, 0};
+        for (int j = s; j < e; ++j) {
+            const Vec3& a = m.points[m.faceVerts[j]];
+            const Vec3& b = m.points[m.faceVerts[(j + 1 == e) ? s : j + 1]];
+            sf = sf + cross(a - c, b - c) * 0.5;
+        }
+        return sf;
+    };
+    // vertex-by-vertex equality of face fa translated by t and face fb (order may rotate)
+    auto sameFaceTranslated = [&](int fa, int fb, const Vec3& t, double tol) -> bool {
+        const int sa = m.faceStart[fa], ea = m.faceStart[fa + 1];
+        const int sb = m.faceStart[fb], eb = m.faceStart[fb + 1];
+        if (ea - sa != eb - sb) return false;
+        std::vector<char> hit(static_cast<size_t>(eb - sb), 0);
+        for (int j = sa; j < ea; ++j) {
+            const Vec3 q = m.points[m.faceVerts[j]] + t;
+            int found = -1;
+            for (int k = sb; k < eb; ++k) {
+                if (hit[static_cast<size_t>(k - sb)]) continue;
+                const Vec3 diff = q - m.points[m.faceVerts[k]];
+                if (dot(diff, diff) <= tol * tol) { found = k; break; }
+            }
+            if (found < 0) return false;
+            hit[static_cast<size_t>(found - sb)] = 1;
+        }
+        return true;
+    };
+
+    std::vector<std::pair<int, int>> matched;  // (faceA, faceB)
+    std::vector<Vec3> matchedShift;            // neighbour-centre shift (-translation) per matched face
+
+    for (const Pair& pr : pairs) {
+        const PolyMesh::Patch& pa = m.patches[pr.a];
+        const PolyMesh::Patch& pb = m.patches[pr.b];
+        if (pa.nFaces != pb.nFaces) fail(ctx, "cyclic patches '" + pa.name + "' / '" + pb.name + "' have different face counts");
+        const int n = pa.nFaces;
+        if (n == 0) continue;
+        Vec3 ca{0, 0, 0}, cb{0, 0, 0};
+        for (int k = 0; k < n; ++k) {
+            ca = ca + faceCentre(pa.startFace + k);
+            cb = cb + faceCentre(pb.startFace + k);
+        }
+        ca = ca * (1.0 / n);
+        cb = cb * (1.0 / n);
+        const Vec3 d = cb - ca;   // translation A -> B
+        const double tol = 1e-6 * (1.0 + mag(d));
+        std::vector<char> used(static_cast<size_t>(n), 0);
+        // match each A face to the unused B face whose centre equals centre(A) + d
+        for (int k = 0; k < n; ++k) {
+            const int fa = pa.startFace + k;
+            const Vec3 target = faceCentre(fa) + d;
+            int best = -1; double best2 = 1e300;
+            for (int kk = 0; kk < n; ++kk) {
+                if (used[static_cast<size_t>(kk)]) continue;
+                const Vec3 xb = faceCentre(pb.startFace + kk);
+                const double dd = dot(xb - target, xb - target);
+                if (dd < best2) { best2 = dd; best = kk; }
+            }
+            if (best < 0 || best2 > tol * tol)
+                fail(ctx, "cyclic patches '" + pa.name + "' / '" + pb.name + "': cannot match face " +
+                               std::to_string(fa) + " by translation");
+            used[static_cast<size_t>(best)] = 1;
+            const int fb = pb.startFace + best;
+            if (!sameFaceTranslated(fa, fb, d, tol))
+                fail(ctx, "cyclic patches '" + pa.name + "' / '" + pb.name + "': faces " +
+                               std::to_string(fa) + " / " + std::to_string(fb) +
+                               " do not match vertex by vertex under the translation");
+            // the outward normal of A must point away from the domain, i.e. opposite d
+            if (dot(faceArea(fa), d) >= 0.0)
+                fail(ctx, "cyclic patches '" + pa.name + "' / '" + pb.name + "': face " +
+                               std::to_string(fa) + " normal is not outward (dot(Sf, translation) >= 0)");
+            matched.push_back({fa, fb});
+            matchedShift.push_back(Vec3{-d.x, -d.y, -d.z});
+        }
+    }
+
+    // rebuild: internal faces unchanged + matched cyc faces; remaining boundary faces after
+    const int oldNFaces = m.nFaces;
+    const int nM = static_cast<int>(matched.size());
+    std::vector<int> keepB;  // boundary faces kept (non cyclic)
+    for (int f = nInt0; f < m.nFaces; ++f) if (!cycFace[f]) keepB.push_back(f);
+
+    std::vector<int> newStart; std::vector<int> newVerts; std::vector<int> newOwner; std::vector<int> newNeigh;
+    newStart.reserve(nInt0 + nM + (int)keepB.size() + 1);
+    newStart.push_back(0);
+    auto addFace = [&](int f) {
+        for (int j = m.faceStart[f]; j < m.faceStart[f + 1]; ++j) newVerts.push_back(m.faceVerts[j]);
+        newStart.push_back(static_cast<int>(newVerts.size()));
+    };
+    for (int f = 0; f < nInt0; ++f) { addFace(f); newOwner.push_back(m.owner[f]); newNeigh.push_back(m.neighbour[f]); }
+    for (const auto& fp : matched) {
+        // keep the A-face vertex order: its normal (outward of owner A) points to the
+        // shifted neighbour centre when faceShift = -translation is applied in mesh_geom
+        addFace(fp.first);
+        newOwner.push_back(m.owner[fp.first]);
+        newNeigh.push_back(m.owner[fp.second]);
+    }
+    for (int f : keepB) { addFace(f); newOwner.push_back(m.owner[f]); }
+
+    m.faceStart = std::move(newStart);
+    m.faceVerts = std::move(newVerts);
+    m.owner = std::move(newOwner);
+    m.neighbour = std::move(newNeigh);
+    m.nInternalFaces = nInt0 + nM;
+    m.nFaces = static_cast<int>(m.owner.size());
+    m.faceShift.assign(static_cast<size_t>(m.nFaces), Vec3{0.0, 0.0, 0.0});
+    for (int k = 0; k < nM; ++k) m.faceShift[nInt0 + k] = matchedShift[static_cast<size_t>(k)];
+
+    // patch list: drop cyclic patches, rebuild startFace/nFaces for the rest
+    std::vector<PolyMesh::Patch> newPatches;
+    std::vector<int> oldPatchIdx;
+    for (size_t i = 0; i < m.patches.size(); ++i) {
+        if (m.patches[i].type != "cyclic") {
+            newPatches.push_back(m.patches[i]);
+            oldPatchIdx.push_back(static_cast<int>(i));
+        }
+    }
+    {
+        // old face index -> new face index (boundary faces keep their relative order)
+        std::vector<int> mapNew(static_cast<size_t>(oldNFaces), -1);
+        for (size_t k = 0; k < keepB.size(); ++k)
+            mapNew[static_cast<size_t>(keepB[k])] = nInt0 + nM + static_cast<int>(k);
+        long long covered = 0;
+        for (size_t pi = 0; pi < newPatches.size(); ++pi) {
+            const PolyMesh::Patch& op = m.patches[static_cast<size_t>(oldPatchIdx[pi])];
+            PolyMesh::Patch& np = newPatches[pi];
+            // kept patches contain no cyclic faces, so their face count is unchanged
+            np.nFaces = op.nFaces;
+            if (op.nFaces > 0) {
+                const int first = mapNew[static_cast<size_t>(op.startFace)];
+                if (first < 0 ||
+                    mapNew[static_cast<size_t>(op.startFace + op.nFaces - 1)] != first + op.nFaces - 1)
+                    fail(ctx, "patch '" + op.name + "': kept faces are not contiguous after the merge");
+                np.startFace = first;
+                covered += op.nFaces;
+            }
+        }
+        if (covered != static_cast<long long>(keepB.size()))
+            fail(ctx, "cyclic merge: kept patches cover " + std::to_string(covered) + " faces, expected " +
+                           std::to_string(keepB.size()));
+        // empty patches borrow the next kept patch's start to preserve patch order
+        int next = m.nFaces;
+        for (size_t pi = newPatches.size(); pi-- > 0;) {
+            if (newPatches[pi].nFaces == 0) newPatches[pi].startFace = next;
+            else next = newPatches[pi].startFace;
+        }
+    }
+    m.patches = std::move(newPatches);
+}
 void read_cell_zones(const std::string& path, PolyMesh& mesh)
 {
     std::string buf;
@@ -1446,6 +1663,7 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
         }
     }
     read_boundary(meshDir + "/boundary", m);
+    merge_cyclic_patches(m, meshDir);
     read_cell_zones(meshDir + "/cellZones", m);
     finalize_topology(m, meshDir);
 

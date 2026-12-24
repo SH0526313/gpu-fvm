@@ -149,7 +149,8 @@ void launch_update_u(const GpuGeom& G, const float* Hx, const float* Hy, const f
                      const float* rAU, const float* gradP, float* Ux, float* Uy, float* Uz);
 void launch_pressure_assemble(const GpuGeom& G, const float* rAU, const float* phiHbyA,
                               const float* vfP, const float* refP, const float* gradP,
-                              float* diag, float* upper, float* lower, float* rhs);
+                              float* diag, float* upper, float* lower, float* rhs,
+                              float* aface);
 void launch_pin_pressure(float* diag, float* rhs, int refCell, float refValue);
 
 // --- scalar transport & turbulence -------------------------------------------
@@ -185,6 +186,11 @@ void launch_nut_boundary(const GpuGeom& G, const int* bcTypeNut, const float* nu
 void launch_momentum_source_box(const GpuGeom& G, const float* spec, int nSrc, float* rhsX, float* rhsY, float* rhsZ);
 void launch_porous_source_box(const GpuGeom& G, const float* spec, int nSrc, float mu, float rho,
                              const float* Ux, const float* Uy, const float* Uz, float* diag);
+// Per-fan axial-velocity projection over the selected cells, summed on the device
+// (double accumulation in fanCells order). One double per fan is copied back.
+void launch_fan_projection(const int* fanOff, const int* fanIdx, const double* fanVol,
+                           const float* Ux, const float* Uy, const float* Uz,
+                           const double* axes, int nFan, double* out);
 void launch_momentum_source_sel(const GpuGeom& G, const float* spec, const int* sel, int nSrc, float* rhsX, float* rhsY, float* rhsZ);
 void launch_porous_source_sel(const GpuGeom& G, const float* spec, const int* sel, int nSrc, float mu, float rho,
                               const float* Ux, const float* Uy, const float* Uz, float* diag);

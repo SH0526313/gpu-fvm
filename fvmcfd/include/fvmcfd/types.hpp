@@ -43,6 +43,7 @@ struct PolyMesh {
         std::string type;  // patch, wall, empty, symmetry, cyclic, ...
         int startFace = 0;
         int nFaces = 0;
+        std::string neighbourPatch;  // cyclic: paired patch name
     };
     std::vector<Patch> patches;
     struct CellZone {
@@ -50,6 +51,8 @@ struct PolyMesh {
         std::vector<int> cells;
     };
     std::vector<CellZone> cellZones;
+    // per-face shift added to the neighbour cell centre (translation-cyclic merged faces)
+    std::vector<Vec3> faceShift;
 };
 
 // One boundary-field patch entry, values expanded per face.
