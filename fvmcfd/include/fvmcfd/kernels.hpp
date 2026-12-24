@@ -158,7 +158,7 @@ void launch_momentum_assemble(const GpuGeom& G, const GpuU& U, const float* phi,
                               const float* nutB, float nu,
                               float dt, int backward, int convScheme, float relax, int steady,
                               float* diag, float* upper, float* lower,
-                              float* rhsX, float* rhsY, float* rhsZ, const float* rho);
+                              float* rhsX, float* rhsY, float* rhsZ, const float* rho, const float* rhoOld);
 void launch_p_relax(const GpuGeom& G, float* p, const float* pOld, float alpha);
 void launch_make_solve_rhs(const GpuGeom& G, const float* rhsX, const float* rhsY, const float* rhsZ,
                            const float* gradP, float* outX, float* outY, float* outZ);

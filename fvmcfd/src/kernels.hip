@@ -558,7 +558,7 @@ __global__ void k_momentum_assemble(GpuGeom G, GpuU U, const float* phi,
                                     const float* nuEffCell, const float* nutB, float nu,
                                     float dt, int backward, int convScheme, float relax, int steady,
                                     float* diag, float* upper, float* lower,
-                                    float* rhsX, float* rhsY, float* rhsZ, const float* rho)
+                                    float* rhsX, float* rhsY, float* rhsZ, const float* rho, const float* rhoOld)
 {
     const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (P >= G.nCells) return;
@@ -569,17 +569,22 @@ __global__ void k_momentum_assemble(GpuGeom G, GpuU U, const float* phi,
 
     if (!steady) {
         const float rP = rho ? rho[P] : 1.0f;
+        // conservative ddt(rho,U): the old-time contribution is rhoOld*U_old, not rho*U_old
+        // (OF: fvm::ddt(rho, U) == (rho*U - rhoOld*U_old)/dt); with rhoOld = nullptr (incompressible) rOld == rP
+        const float rOld = rhoOld ? rhoOld[P] : rP;
         const float vd = rP * V * invdt;
+        const float vdOld = rOld * V * invdt;
         if (!backward) {
             d += vd;
-            rx += vd * U.oldx[P];
-            ry += vd * U.oldy[P];
-            rz += vd * U.oldz[P];
+            rx += vdOld * U.oldx[P];
+            ry += vdOld * U.oldy[P];
+            rz += vdOld * U.oldz[P];
         } else {
             d += 1.5f * vd;
-            rx += vd * (2.0f * U.oldx[P] - 0.5f * U.old2x[P]);
-            ry += vd * (2.0f * U.oldy[P] - 0.5f * U.old2y[P]);
-            rz += vd * (2.0f * U.oldz[P] - 0.5f * U.old2z[P]);
+            // rhoOld2 is not stored; use rhoOld for the second-order old time level
+            rx += vdOld * (2.0f * U.oldx[P] - 0.5f * U.old2x[P]);
+            ry += vdOld * (2.0f * U.oldy[P] - 0.5f * U.old2y[P]);
+            rz += vdOld * (2.0f * U.oldz[P] - 0.5f * U.old2z[P]);
         }
     }
 
@@ -1467,11 +1472,11 @@ void launch_momentum_assemble(const GpuGeom& G, const GpuU& U, const float* phi,
                               const float* nutB, float nu,
                               float dt, int backward, int convScheme, float relax, int steady,
                               float* diag, float* upper, float* lower,
-                              float* rhsX, float* rhsY, float* rhsZ, const float* rho)
+                              float* rhsX, float* rhsY, float* rhsZ, const float* rho, const float* rhoOld)
 {
     k_momentum_assemble<<<gridFor(G.nCells), kBlock>>>(G, U, phi, gradU, gradP, nuEffCell, nutB,
                                                        nu, dt, backward, convScheme, relax, steady,
-                                                       diag, upper, lower, rhsX, rhsY, rhsZ, rho);
+                                                       diag, upper, lower, rhsX, rhsY, rhsZ, rho, rhoOld);
 }
 
 // SIMPLE explicit pressure field relaxation (OpenFOAM p.relax()):

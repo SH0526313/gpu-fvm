@@ -321,6 +321,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **喷管对照试验（2026-12-25）**：把 transonic 关掉（nozzle_unsteady_notr）、把压比降到 p 5000→0（nozzle_mild）、改固定 U 入口（nozzle_sub_unsteady）、改 noSlip 壁（nozzle_sub_unsteady_ns）——**全部仍 NaN**。→ 喷管发散不是 transonic 项特有；回顾 comp_duct 瞬态 base 在 ~100 步左右也会发 NaN（之前已见）。结论：卡点在我们可压缩（瞬态/稳态）耦合本身的稳定性（ddt(rho)/psi·ddt(p)/pSrc、p–U 耦合），不是 transonic 项。
 
+
+**可压缩动量 ddt 改为守恒形式（2026-12-25）**：OF `isothermalFluid` 动量用 `fvm::ddt(rho,U)` → (rho·U − rhoOld·U_old)/dt；我们原来是 rho·V/dt·(U−U_old)（非守恒，缺 rhoOld·U_old）。`k_momentum_assemble` 加 `rhoOld` 参数：Euler 旧时项用 `rhoOld·U_old`；backward 用 rhoOld 近似（无 rhoOld2）；不可压 rhoOld=nullptr 退回 rho。comp_duct `check_transonic` 0.0021 → 0.000735；13 项全 PASS。喷管三变体 100 步仍 NaN → 不是喷管发散主因。
+
 ## 3. 命令行
 
 ```

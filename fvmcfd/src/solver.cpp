@@ -2078,7 +2078,7 @@ void Simulation::momentumSolve(bool finalOuter)
                              comp_ ? muB_.p : nutB_.p, comp_ ? 0.0f : static_cast<float>(nu_),
                              dt, backward_, convUe_, relax, steady_ ? 1 : 0,
                              mDiag_.p, mUpper_.p, mLower_.p, mRhsX_.p, mRhsY_.p, mRhsZ_.p,
-                             comp_ ? rhoThermo_.p : nullptr);
+                             comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr);
     if (!srcSpec_.empty())
         launch_momentum_source_sel(G_, srcSpecD_.p, srcSelD_.p, static_cast<int>(srcSpec_.size() / 9), mRhsX_.p, mRhsY_.p, mRhsZ_.p);
     if (!porSpec_.empty())
