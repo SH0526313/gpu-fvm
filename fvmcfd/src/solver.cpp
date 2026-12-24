@@ -407,6 +407,7 @@ private:
     int nCells_ = 0, nFaces_ = 0, nInt_ = 0, nBF_ = 0;
     double nu_ = 0.0, rho_ = 1.0;
     double dt_ = 1e-3, startTime_ = 0.0;
+    double curTime_ = 0.0;   // current physical time (adaptive dt)
     long long steps_ = 1;
     int nOuter_ = 1, nCorrectors_ = 1, nNonOrth_ = 0;
     bool steady_ = false;
@@ -1638,7 +1639,7 @@ void Simulation::computeForces(double& CL, double& CD, double& Cm)
                 d[3] = hmx[kk]; d[4] = hmy[kk]; d[5] = hmz[kk];
             }
         }
-        const double tNow = steady_ ? startTime_ + static_cast<double>(curStep_) : startTime_ + curStep_ * dt_;
+        const double tNow = steady_ ? startTime_ + static_cast<double>(curStep_) : curTime_;
         for (const auto& patch : fc_.mesh.patches) {
             double fp[6] = {0, 0, 0, 0, 0, 0}, fv[6] = {0, 0, 0, 0, 0, 0};
             for (int kk = 0; kk < patch.nFaces; ++kk) {
@@ -2294,6 +2295,7 @@ void Simulation::run()
     launch_copy(phi_.p, phiOld_.p, nFaces_);
     launch_copy(phiG_.p, phiGoldOld_.p, nFaces_);
 
+    curTime_ = startTime_;
     const auto wallStart = Clock::now();
     double lastStepMs = 0.0;
 
@@ -2301,7 +2303,8 @@ void Simulation::run()
         curStep_ = step;
         const double tNew = steady_
                                 ? startTime_ + static_cast<double>(step)
-                                : startTime_ + static_cast<double>(step) * dt_;
+                                : curTime_ + dt_;
+        curTime_ = tNew;
         const auto s0 = Clock::now();
         {
             float f = 1.0f;
@@ -2468,6 +2471,13 @@ void Simulation::run()
         if (!steady_) {
             launch_courant_max(G_, phi_.p, static_cast<float>(dt_), coSum_.p);
             coSum_.dl(&coMax);
+            // OpenFOAM controlDict adjustTimeStep: dt *= maxCo/Co (growth capped at 1.2x, min 0.2x)
+            if (fc_.time.adjustTimeStep && coMax > 0.0f) {
+                double fac = fc_.time.maxCo / static_cast<double>(coMax);
+                fac = std::min(fac, 1.2);
+                fac = std::max(fac, 0.2);
+                dt_ = std::min(dt_ * fac, fc_.time.maxDeltaT);
+            }
         }
         series_.t.push_back(tNew);
         series_.alpha.push_back(alphaDeg);
@@ -2545,7 +2555,7 @@ void Simulation::run()
     }
     if (!opt_.fieldsDir.empty() && !(opt_.writeFieldsEvery > 0 && steps_ % opt_.writeFieldsEvery == 0)) {
         writeFields(opt_.fieldsDir, steady_ ? startTime_ + static_cast<double>(steps_)
-                                            : startTime_ + steps_ * dt_);
+                                            : curTime_);
     }
     if (opt_.writeProfiles) writeProfiles();
     writeJson();

@@ -126,6 +126,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **湍流入口 BC（2026-12-24）**：`k` 的 `turbulentIntensityKineticEnergyInlet`（`intensity <I>;` → k = 1.5·(I·|U|)^2，|U| 取该面 U 入口值，覆盖 value）；`turbulentMixingLengthFrequencyInlet` / `turbulentMixingLengthDissipationRateInlet` 映射 fixedValue（用 field 自带 value）。验证：bench3d_duct 改 kOmegaSST + inlet k BC 该类型（I=0.05，U=1）→ 写出的 k inlet 值全为 0.00375 ✓；回归 3 例 PASS diff 0。
 
+
+**自适应时间步（2026-12-24）**：controlDict `adjustTimeStep true;` + `maxCo` / `maxDeltaT` 生效（之前只解析未用）：每步结束用 `k_courant_max` 算 Co_max，`dt *= clamp(maxCo/Co_max, 0.2, 1.2)` 并 cap 到 `maxDeltaT`；步内用 `curTime_` 跟踪真实时间（tNew = curTime+dt，forceProfile 的 t 亦用它）。测试：cavity_re100 开 adjustTimeStep → dt 0.005→0.006→0.0072…（1.2 倍增长），Co_max≈1.03 在 maxCo 附近；cavity_of（controlDict 本来就有 adjustTimeStep true）现在真的按 Co 调 dt（t=0.01389 at step 2），其回归基线已按新行为更新；3 例回归 PASS diff 0。
+
 ## 3. 命令行
 
 ```
