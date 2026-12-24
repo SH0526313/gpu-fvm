@@ -185,6 +185,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **动网格下的旋转 cyclic（2026-12-24）**（审码 P1-5）：新增 `Simulation::updateRotDescriptors(thetaMesh, t)`——把旋转描述符 (axis, centre, angle) 随刚体网格运动共变：axis'=R_m·axis，centre'=R_m(centre−origin)+origin+d，angle 不变；每步 mesh motion 后重传 GPU，startTime 初始也更新一次。冒烟：rotcyc 导热 case 加 dynamicMeshDict velocity (0.01 0 0) 跑 20 步无异常（T 0.186–0.9128）；静态 rotcyc/sbr 与回归 3 例结果不变。
 
+
+**旋转 cyclic 回归算例（2026-12-24）**：`cases/rotcyc_conduction`（四分之一圆环纯导热，cyclc 旋转周期）、`cases/rotcyc_solidbody`（固体刚体旋转 ω×r）进仓库；`tools/check_rotcyc.py` 自动跑并断言：导热 θ 向均匀（spread 1e-6）+ 径向解析误差 0.025；刚体旋转 max|U−ω×r|=0.0021。
+
 ## 3. 命令行
 
 ```
