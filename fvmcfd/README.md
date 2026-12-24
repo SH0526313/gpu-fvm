@@ -109,7 +109,7 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 注意：这是被动标量/常 α 的能量方程，还不是可压 thermo（无状态方程、无压力功、无变 ρ）。
 
 
-**回归测试（2026-12-24）**：`python tools/regression.py --exe build\fvmcfd.exe` —— 跑 2 个参考案例（cavity_re100 20 步、cavity_of 50 步），把 JSON 的 t/alpha_deg/CL/CD/Cm 系列与 `tests/baselines/*.json` 对比（默认 tol 1e-9，逐元素 max abs diff）。`--update` 用当前 exe 重写基线。
+**回归测试（2026-12-24）**：`python tools/regression.py --exe build\fvmcfd.exe` —— 跑 3 个参考案例（cavity_re100 20 步、cavity_of 50 步、bench3d_duct 30 步），对比 JSON 的 t/alpha_deg/CL/CD/Cm 系列与 `tests/baselines/*.json`（tol 1e-9）。`--update` 重写基线。**bench3d_duct** = 3D 非定常基准：8x6x6=288 单元六面体管（x 0-1, y 0-0.5, z 0-0.5），inlet fixed U=(1,0,0)、outlet p=0、walls noSlip、laminar nu=1e-3、Euler dt=0.01、30 步、forceCoeffs 在 walls（t=0.3：CD≈0.0918、Cm≈0.023）。
 
 
 **理想气体 thermo 雏形（2026-12-24）**：读 `constant/thermophysicalProperties`（`R` / `molWeight`（R=8314.462618/molWeight）/ `Cp` / `pAbs`，支持嵌套字典任意层）。每步在 T 求解后算 `rho = (p + pAbs)/(R·T)` 存 `rhoThermo_`，`--fields-dir` 写 `rho`（`[1 -3 0 0 0 0 0]`）。测试：频道 case T 壁 290/310、R 287.05、pAbs 1e5 → rho ≈ 1.1905（=1e5/(287.05·292.57)）✓。注：rho 目前是诊断量（未进入动量/压力方程），可压耦合（变 ρ 压力方程、压力功、状态方程比例）待做。
