@@ -306,6 +306,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **喷管稳态 transonic 续查（2026-12-25）**：用修好的 BiCGStab 构建跑 `nozzle_trans_fixp`（fixedValue 入口 p=5e4/U=50、出口 p=−2e4、slip 壁、steady SIMPLE、transonic yes）verbose：第 1 步 momentum 就解出 U max 752（初值 50），p 方程 80 步不收敛（final 0.117 conv=0）、p after solve 1.82e5 过冲；把松弛加强到 p 0.1 / U 0.3 后 100 步仍 NaN。→ 稳态可压缩 SIMPLE 对喷管的组合（slip 壁 + 变截面 + 总压/定压入口 + transonic）仍不稳，M≈1 基准未通过。
 
+
+**喷管非定常 transonic（2026-12-25）**：把 `nozzle_trans_fixp`（入口 p=5e4/U=50、出口 p=−2e4、slip 壁）改成瞬态（Euler ddt, dt=0.001）跑：300 步内 20 步就 NaN（verbose 第 1 步：momentum 从 U=50 解到 623，压力投影后 288，p 6.5e4）。→ 不只是稳态 SIMPLE 的问题，这个高压比喷管在瞬态 transonic 下也不稳（初始 U=50 与 p 场不匹配，加速量级 ~数百 m/s）。M≈1 基准仍没着落。
+
 ## 3. 命令行
 
 ```
