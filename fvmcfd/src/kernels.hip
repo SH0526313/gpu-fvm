@@ -1115,6 +1115,54 @@ void launch_rotate_geometry(const float* axis, const float* origin, float theta,
     }
 }
 
+__global__ void k_translate_pos(int n, float dx, float dy, float dz,
+                                const float* x0, const float* y0, const float* z0,
+                                float* x, float* y, float* z)
+{
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    x[i] = x0[i] + dx; y[i] = y0[i] + dy; z[i] = z0[i] + dz;
+}
+
+void launch_translate_geometry(float dx, float dy, float dz, int nFaces, int nCells,
+                              const float* cf0x, const float* cf0y, const float* cf0z,
+                              float* cfx, float* cfy, float* cfz,
+                              const float* sf0x, const float* sf0y, const float* sf0z,
+                              float* sfx, float* sfy, float* sfz,
+                              const float* k0x, const float* k0y, const float* k0z,
+                              float* kx, float* ky, float* kz,
+                              const float* c0x, const float* c0y, const float* c0z,
+                              float* cx, float* cy, float* cz)
+{
+    if (nFaces > 0) {
+        const int g = gridFor(nFaces);
+        k_translate_pos<<<g, kBlock>>>(nFaces, dx, dy, dz, cf0x, cf0y, cf0z, cfx, cfy, cfz);
+        launch_copy(sf0x, sfx, nFaces); launch_copy(sf0y, sfy, nFaces); launch_copy(sf0z, sfz, nFaces);
+        launch_copy(k0x, kx, nFaces); launch_copy(k0y, ky, nFaces); launch_copy(k0z, kz, nFaces);
+    }
+    if (nCells > 0) {
+        k_translate_pos<<<gridFor(nCells), kBlock>>>(nCells, dx, dy, dz, c0x, c0y, c0z, cx, cy, cz);
+    }
+}
+
+__global__ void k_mesh_velocity_translate(GpuGeom G, float vx, float vy, float vz,
+                                          float* phiG, float* ugx, float* ugy, float* ugz)
+{
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= G.nFaces) return;
+    phiG[i] = vx * G.Sfx[i] + vy * G.Sfy[i] + vz * G.Sfz[i];
+    if (i >= G.nIntFaces) {
+        const int bf = (int)(i - G.nIntFaces);
+        ugx[bf] = vx; ugy[bf] = vy; ugz[bf] = vz;
+    }
+}
+
+void launch_mesh_velocity_translate(const GpuGeom& G, float vx, float vy, float vz,
+                                    float* phiG, float* ugx, float* ugy, float* ugz)
+{
+    k_mesh_velocity_translate<<<gridFor(G.nFaces), kBlock>>>(G, vx, vy, vz, phiG, ugx, ugy, ugz);
+}
+
 void launch_mesh_velocity(const GpuGeom& G, const float* omega, const float* origin,
                           float* phiG, float* ugx, float* ugy, float* ugz)
 {

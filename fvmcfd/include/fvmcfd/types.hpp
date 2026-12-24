@@ -92,6 +92,8 @@ struct TimeSettings {
 
 struct MotionSettings {
     bool enabled = false;
+    bool translational = false;
+    Vec3 translationVel{0.0, 0.0, 0.0};
     Vec3 axis{0.0, 1.0, 0.0};
     Vec3 origin{0.0, 0.0, 0.0};
     bool hasOmegaTable = false;

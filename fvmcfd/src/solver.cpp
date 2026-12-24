@@ -442,6 +442,8 @@ private:
     DBuf<float> rhoThermo_;
     DBuf<float> inT_, T_, To_, To2_, Tb_, vfT_, refT_, gT_, alphaCell_, alphaB_, srcT_, sinkT_;
     bool haveT_ = false;
+    bool translationalMotion_ = false;
+    double transVel_[3] = {0.0, 0.0, 0.0};
     DBuf<float> inP_, inK_, inOm_;
     DBuf<float> p_, pb_, vfP_, refP_;
     DBuf<float> k_, ko_, ko2_, kb_, vfK_, refK_;
@@ -519,6 +521,7 @@ private:
     GpuS gpuS(const DBuf<float>& f, const DBuf<float>& old, const DBuf<float>& old2,
               const DBuf<float>& face, const DBuf<float>& vf, const DBuf<float>& ref);
     void rotateTo(double theta);
+    void translateTo(double t);
     void meshVelocity(double t, double thetaPrev = 0.0);
     void correctPhiForMesh();
     void gradientsAll(bool withTurbGrads);
@@ -879,6 +882,8 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
         motion_.enabled = false;
     } else if (opt.motionMode == 0) {
         motion_.enabled = fc.motion.enabled;
+        translationalMotion_ = fc.motion.translational;
+        transVel_[0] = fc.motion.translationVel.x; transVel_[1] = fc.motion.translationVel.y; transVel_[2] = fc.motion.translationVel.z;
         motion_.mode = 0;
         motion_.hasTable = fc.motion.hasOmegaTable && !fc.motion.omegaTable.empty();
         motion_.table = fc.motion.omegaTable;
@@ -1192,8 +1197,28 @@ void Simulation::rotateTo(double theta)
                            cx0_.p, cy0_.p, cz0_.p, cx_.p, cy_.p, cz_.p);
 }
 
+void Simulation::translateTo(double t)
+{
+    if (!translationalMotion_) return;
+    const double d = t - startTime_;
+    const float dx = static_cast<float>(transVel_[0] * d);
+    const float dy = static_cast<float>(transVel_[1] * d);
+    const float dz = static_cast<float>(transVel_[2] * d);
+    launch_translate_geometry(dx, dy, dz, nFaces_, nCells_,
+                              cfx0_.p, cfy0_.p, cfz0_.p, cfx_.p, cfy_.p, cfz_.p,
+                              sfx0_.p, sfy0_.p, sfz0_.p, sfx_.p, sfy_.p, sfz_.p,
+                              kx0_.p, ky0_.p, kz0_.p, kx_.p, ky_.p, kz_.p,
+                              cx0_.p, cy0_.p, cz0_.p, cx_.p, cy_.p, cz_.p);
+}
+
 void Simulation::meshVelocity(double t, double thetaPrev)
 {
+    if (translationalMotion_) {
+        G_ = buildGeomView();
+        launch_mesh_velocity_translate(G_, static_cast<float>(transVel_[0]), static_cast<float>(transVel_[1]),
+                                       static_cast<float>(transVel_[2]), phiG_.p, ugx_.p, ugy_.p, ugz_.p);
+        return;
+    }
     float w[3] = {0.0f, 0.0f, 0.0f};
     if (motion_.enabled) {
         // average angular velocity over the last step: matches the swept-volume mesh
@@ -2296,8 +2321,9 @@ void Simulation::run()
         if (motion_.enabled) {
             const double thetaNew = motion_.angleAt(tNew);
             rotateTo(thetaNew);
+            if (translationalMotion_) translateTo(tNew);
             meshVelocity(tNew, prevTheta_);
-            if (fc_.pimple.correctPhi && std::fabs(thetaNew - prevTheta_) > 1e-12) {
+            if (fc_.pimple.correctPhi && (std::fabs(thetaNew - prevTheta_) > 1e-12 || translationalMotion_)) {
                 const auto tc0 = Clock::now();
                 correctPhiForMesh();
                 const double d = std::chrono::duration<double>(Clock::now() - tc0).count();

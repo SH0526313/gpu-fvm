@@ -91,6 +91,17 @@ void launch_rotate_geometry(const float* axis, const float* origin, float theta,
                             const float* c0x, const float* c0y, const float* c0z,
                             float* cx, float* cy, float* cz);
 
+void launch_translate_geometry(float dx, float dy, float dz, int nFaces, int nCells,
+                              const float* cf0x, const float* cf0y, const float* cf0z,
+                              float* cfx, float* cfy, float* cfz,
+                              const float* sf0x, const float* sf0y, const float* sf0z,
+                              float* sfx, float* sfy, float* sfz,
+                              const float* k0x, const float* k0y, const float* k0z,
+                              float* kx, float* ky, float* kz,
+                              const float* c0x, const float* c0y, const float* c0z,
+                              float* cx, float* cy, float* cz);
+void launch_mesh_velocity_translate(const GpuGeom& G, float vx, float vy, float vz,
+                                    float* phiG, float* ugx, float* ugy, float* ugz);
 void launch_mesh_velocity(const GpuGeom& G, const float* omega, const float* origin,
                           float* phiG, float* ugx, float* ugy, float* ugz);
 

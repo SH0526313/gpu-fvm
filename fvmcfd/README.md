@@ -120,6 +120,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **fixedGradient 标量 BC（2026-12-24）**：`type fixedGradient; gradient uniform <g>;` → 边界 face value `fb = fP + g/delta`（snGrad=g，写入 refGrad 与新 BCS_FIXEDGRADIENT 分支；k/omega/T 通用）。验证：周期通道纯导热，底 fixedGradient 20 + 顶 fixedValue 1 → T=[4.7494,4.2495,3.7495,3.2496,2.7497,2.2498,1.7499,1.2499] = 5−20y ✓；gradient 0 → T≡1 ✓；fixedValue 0/1 → 线性 [0.0625..0.9375] ✓。另修 readScalarSource：支持 srcKind 3 (refValue) / 4 (refGrad) 且允许 size-1 (uniform) 非 value 源。
 
+
+**平移刚体网格运动（2026-12-24）**：`constant/dynamicMeshDict` 写 `velocity (vx vy vz);`（可带 `motionSolver solidBody;`）→ 每步 `translateTo(t)`：几何从 base 平移 `vel*(t-startTime)`，`meshVelocity` 取 uniform V（phiG=V·Sf、ug=V），`correctPhi` 同旋转路径触发。kernel：`launch_translate_geometry` / `launch_mesh_velocity_translate`。验证：bench3d_duct 加 velocity (0.1 0 0) 跑 30 步 → CD 0.09178→0.09170、Cm 0.02295→0.02292（运动确实影响流场），velocity 0 结果与无运动一致；回归 3 例 PASS diff 0。未做：旋转+平移同开、deforming mesh、AMR。
+
 ## 3. 命令行
 
 ```

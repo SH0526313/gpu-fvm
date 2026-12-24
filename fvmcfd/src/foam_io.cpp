@@ -1383,6 +1383,22 @@ void read_motion_settings(FoamCase& c, const std::string& constant_dir)
     const std::string path = constant_dir + "/dynamicMeshDict";
     if (!file_exists(path)) return;
     Dict d = read_dict_file(path, true);
+    {
+        // rigid translation: dynamicMeshDict with a vector `velocity (vx vy vz);`
+        std::function<const DictNode*(const Dict&)> findVel = [&](const Dict& dd) -> const DictNode* {
+            for (const DictNode& n : dd) {
+                if (!n.isDict && n.key == "velocity") return &n;
+                if (n.isDict) { if (const DictNode* r = findVel(n.sub)) return r; }
+            }
+            return nullptr;
+        };
+        if (const DictNode* v = findVel(d)) {
+            c.motion.enabled = true;
+            c.motion.translational = true;
+            c.motion.translationVel = node_vec3(*v, path);
+            return;
+        }
+    }
     const Dict* ms = nullptr;
     if (declares_rotating(d)) {
         ms = &d;
