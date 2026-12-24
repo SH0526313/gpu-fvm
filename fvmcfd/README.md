@@ -50,6 +50,20 @@ build\fvmcfd.exe devices
 
 **壁面函数（2026-12-24 补齐）**：边界 nut 核按类型分：`BCN_WALL`=nutLowReWallFunction（nut=0）；`BCN_NUTK`=nutkWallFunction（k-based y+）；`BCN_SPALDING`=nutUSpaldingWallFunction（Newton 解 Spalding 律，`magUp=|U_cell-U_wall|`、`magGradU=magUp*delta`，与 OpenFOAM-12 同式）；`BCN_NUTU`=nutUWallFunction（Re=magUp*y/nu 的 y+ 迭代）。`omegaWallFunction`（v12 默认 + blended）已有。未做：nutkRough/nutURough（要读粗糙度参数 Ks/Cs）、nutUBlended（v12 无此类型）。
 
+
+**源项（2026-12-24 起，进行中）**：`constant/fvOptions` 最小子集——
+```
+momentumSource1
+{
+    type    momentumSource;
+    boxMin  (x0 y0 z0);
+    boxMax  (x1 y1 z1);
+    force   (fx fy fz);     // 盒内总力 [N]，按 cell 体积均匀分（force/V_box 的密度 * V_cell 加到动量 RHS）
+}
+```
+按 cell centre 落在 box 内选域（不用 cellZones）。测试：稳态 cavity 中央 0.4–0.6 盒加 (0,0.5,0) N → Umax 0.888→25.3，残差收敛（res_p 6e-6、res_U 0.0457 平台）。
+待做：porous media（Darcy-Forchheimer）、fan 曲线 Δp(Q)、porous jump、cellZone 选区。
+
 ## 3. 命令行
 
 ```

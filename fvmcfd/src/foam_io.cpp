@@ -1422,6 +1422,21 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
     read_scheme_settings(c, systemDir);
     read_solution_settings(c, systemDir);
 
+    // constant/fvOptions: minimal box momentum source subset
+    {
+        const Dict d = read_dict_file(constantDir + "/fvOptions", false);
+        for (const DictNode& n : d) {
+            if (!n.isDict || n.key.empty() || n.key[0] == '$') continue;
+            MomentumSourceSettings s; s.name = n.key;
+            const std::string ctx = "fvOptions:" + n.key;
+            if (const DictNode* t = find_exact(n.sub, "type")) s.type = node_word(*t, ctx);
+            if (const DictNode* v = find_exact(n.sub, "boxMin")) s.boxMin = node_vec3(*v, ctx);
+            if (const DictNode* v = find_exact(n.sub, "boxMax")) s.boxMax = node_vec3(*v, ctx);
+            if (const DictNode* v = find_exact(n.sub, "force")) s.force = node_vec3(*v, ctx);
+            if (s.type == "momentumSource") c.sources.push_back(s);
+        }
+    }
+
     return c;
 }
 

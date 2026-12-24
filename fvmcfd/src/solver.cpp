@@ -453,6 +453,9 @@ private:
     long long debugStep_ = -1;
     double tMom_ = 0.0, tPress_ = 0.0, tTurb_ = 0.0, tCorr_ = 0.0, tForce_ = 0.0;
     DBuf<float> fx_, fy_, fz_, mx_, my_, mz_, cofR_;
+    std::vector<MomentumSourceSettings> sources_;
+    std::vector<float> srcSpec_;
+    DBuf<float> srcSpecD_;
 
     GpuGeom G_;
     LduMatrixView momView_{}, pView_{}, scView_{};
@@ -687,6 +690,23 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
 
     // forces
     force_ = fc.force;
+    // volumetric momentum sources (constant/fvOptions box subset)
+    sources_ = fc.sources;
+    for (const auto& s : sources_) {
+        double vol = 0.0;
+        for (int i = 0; i < nCells_; ++i) {
+            const Vec3& c = mg_.cellCentre[i];
+            if (c.x >= s.boxMin.x && c.x <= s.boxMax.x && c.y >= s.boxMin.y && c.y <= s.boxMax.y &&
+                c.z >= s.boxMin.z && c.z <= s.boxMax.z)
+                vol += mg_.cellVolume[i];
+        }
+        if (vol <= 0.0) continue;
+        const float d[9] = {static_cast<float>(s.boxMin.x), static_cast<float>(s.boxMin.y), static_cast<float>(s.boxMin.z),
+                            static_cast<float>(s.boxMax.x), static_cast<float>(s.boxMax.y), static_cast<float>(s.boxMax.z),
+                            static_cast<float>(s.force.x / vol), static_cast<float>(s.force.y / vol), static_cast<float>(s.force.z / vol)};
+        srcSpec_.insert(srcSpec_.end(), d, d + 9);
+    }
+    if (!srcSpec_.empty()) srcSpecD_.up(srcSpec_);
     if (opt.uInf >= 0.0) force_.magUInf = opt.uInf;
 
     // motion
@@ -1138,6 +1158,8 @@ void Simulation::momentumSolve(bool finalOuter)
                              dt, backward_, convUe_, relax, steady_ ? 1 : 0,
                              mDiag_.p, mUpper_.p, mLower_.p, mRhsX_.p, mRhsY_.p, mRhsZ_.p);
     launch_make_solve_rhs(G_, mRhsX_.p, mRhsY_.p, mRhsZ_.p, gP_.p, srhsX_.p, srhsY_.p, srhsZ_.p);
+    if (!srcSpec_.empty())
+        launch_momentum_source_box(G_, srcSpecD_.p, static_cast<int>(srcSpec_.size() / 9), srhsX_.p, srhsY_.p, srhsZ_.p);
     LduSolverParams prm;
     prm.maxIter = opt_.maxIterU;
     prm.tolerance = opt_.absTol;

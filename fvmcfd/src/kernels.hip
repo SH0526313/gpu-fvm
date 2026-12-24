@@ -1385,4 +1385,28 @@ void launch_negate_copy(const float* src, float* dst, long long n)
     if (n > 0) k_negate_copy<<<gridFor(n), kBlock>>>(src, dst, n);
 }
 
+
+
+__global__ void k_momentum_source_box(GpuGeom G, const float* spec, int nSrc, float* rhsX, float* rhsY, float* rhsZ)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    const float cx = G.Cx[P], cy = G.Cy[P], cz = G.Cz[P];
+    for (int s = 0; s < nSrc; ++s) {
+        const float* q = spec + 9 * s;
+        if (cx >= q[0] && cx <= q[3] && cy >= q[1] && cy <= q[4] && cz >= q[2] && cz <= q[5]) {
+            const float V = G.V[P];
+            rhsX[P] += q[6] * V;
+            rhsY[P] += q[7] * V;
+            rhsZ[P] += q[8] * V;
+        }
+    }
+}
+
+void launch_momentum_source_box(const GpuGeom& G, const float* spec, int nSrc, float* rhsX, float* rhsY, float* rhsZ)
+{
+    if (nSrc <= 0) return;
+    k_momentum_source_box<<<gridFor(G.nCells), kBlock>>>(G, spec, nSrc, rhsX, rhsY, rhsZ);
+}
+
 }  // namespace fvmcfd

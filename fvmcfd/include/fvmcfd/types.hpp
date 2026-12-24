@@ -167,6 +167,14 @@ struct ForceSettings {
     bool hasPitchAxis = false;
 };
 
+struct MomentumSourceSettings {
+    std::string name;
+    std::string type;      // "momentumSource"
+    Vec3 boxMin{0.0, 0.0, 0.0};
+    Vec3 boxMax{0.0, 0.0, 0.0};
+    Vec3 force{0.0, 0.0, 0.0};   // total force [N] on the selected cells (density = force / V_selected)
+};
+
 struct FoamCase {
     std::string caseDir;
     std::string timeName = "0";
@@ -179,6 +187,7 @@ struct FoamCase {
     TransportSettings transport;
     TurbulenceSettings turbulence;
     ForceSettings force;
+    std::vector<MomentumSourceSettings> sources;
 };
 
 }  // namespace fvmcfd
