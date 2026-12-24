@@ -318,6 +318,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **喷管排查：RHS 来源 + 线性 p 初值（2026-12-25）**：加了临时 `FVMCFD_MOM_DEBUG`（top-5 rhs 单元 + 位置）→ 第 1 步 rhsX 最大 40.78 的单元全在第 1 列（x=0.01875，入口邻接）：来源是 `launch_make_solve_rhs` 里的 `V·gradP`——初始 p 场 internal=0 而入口 p=5e4 边界 → gradP≈1.3e6，V·gradP≈37.6 ✓（即初值不一致导致的第 1 步 U 跳到 ~600，不是 bug）。把初始 p 设为线性（入口 5e4 → 出口 −2e4，按 x 分布 nonuniform）后：第 1 步 U max 96.9 mean 70.8（合理），第 2/3 步 U 128 → 177，p 6.1e4；但 20 步内仍 NaN。→ 排除了「初值/网格/线性求解器」，喷管 transonic 在高速段仍发散，疑点在可压缩 momentum–pressure 耦合或 transonic 项在高马赫的外推。
 
+
+**喷管对照试验（2026-12-25）**：把 transonic 关掉（nozzle_unsteady_notr）、把压比降到 p 5000→0（nozzle_mild）、改固定 U 入口（nozzle_sub_unsteady）、改 noSlip 壁（nozzle_sub_unsteady_ns）——**全部仍 NaN**。→ 喷管发散不是 transonic 项特有；回顾 comp_duct 瞬态 base 在 ~100 步左右也会发 NaN（之前已见）。结论：卡点在我们可压缩（瞬态/稳态）耦合本身的稳定性（ddt(rho)/psi·ddt(p)/pSrc、p–U 耦合），不是 transonic 项。
+
 ## 3. 命令行
 
 ```
