@@ -288,6 +288,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **transonic 公式符号复核（2026-12-25）**：逐项推了我们的 `k_pressure_assemble`(phid) 与 `k_phi_add_conv` 是否自洽——由组装式得到通量应为 `φ = F·p_abs_upwind − rAU∇p·Sf`（F=phid），而 `launch_phi_correct` 给 `−rAU∇p·Sf`、`launch_phi_add_conv` 加 `F·p_abs_up`，**与矩阵一致**；估算 comp_duct 低马赫下对流项 F·pAbs≈0.25 vs 拉普拉斯 ≈25（~1%），与 pcg 版结果（9.4e−4 vs base）量级吻合。因此之前 BiCGStab 版的 0.673 偏差**更像是 bicgstab 求解路径/收敛问题**（p_iters 24–32、resid ~1e−3 就停），而不是 transonic 公式错。待做：核对 ldu bicgstab 在 p 方程上的收敛（tolerance/maxIter）或改用别的非对称求解器。
 
+
+**bicgstab 收敛诊断（2026-12-25）**：用 verbose 看 comp_duct_trans：BiCGStab 压力求解 **conv=1**（如 it=56 init 2.6e−4 final 2.3e−7），即线性解是真收敛的；但此时 transonic 第 1 步 p max≈0.22（非 transonic 同期 ~0.05）→ 说明带正确非对称求解器时 transonic 离散与低马赫预期偏差很大（不是线性求解器问题）。已再次回退到 PCG 以保持 check_transonic 通过（9.4e−4）。待查：transonic 的 div(phid,p_abs) 与 div(phiHbyA) 在本应等价（rho≈1、p_abs≈1e5）的情况下为何差 4 倍（怀疑边界/ pSrc 或 phi_correct 的通量组装）。
+
 ## 3. 命令行
 
 ```
