@@ -312,6 +312,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **OF12 参照可行性勘察（2026-12-25）**：找 blueCFD 的 OF-12 可执行与算例格式：`E:\blueCFD-Core\2024\OpenFOAM-12\platforms\...\bin\foamRun.exe` 存在，`E:\blueCFD-Core\2024\run_case_ascii.bat` 负责 `ofuser-of12\run\<case>` 跑 `foamRun`（`setvars_OF12.bat` 设环境）。但 OF-12 的 `isothermalFluid` 教程（potentialFreeSurfaceOscillatingBox 等）用的是 `p_rgh` + `thermoType{ heRhoThermo; ... }` 的 physicalProperties 与 GAMG fvSolution，和我们 comp_duct 的 constant/{thermophysicalProperties: R,Cp,pAbs} 格式差异很大，要跑 OF 参照得先手工搭一套 OF-12 字典（未做，耗时试探）。
 
+
+**喷管排查：网格面积核对（2026-12-25）**：用 python 从 polyMesh 直接算各 patch 面积：inlet/outlet 各 0.012（16×7.5e−4 ✓）、top/bottom 各 0.0307、front/back(empty) 2.7 → 面积/定向正确，排除网格面积 bug。喷管第 1 步 `srhsX max=40.78` 的来源仍不明（按每面 F·U≈1.9、V/dt·U≈1.4 估算应 ~3，实测 40 → 需逐面/逐单元探针）。
+
 ## 3. 命令行
 
 ```
