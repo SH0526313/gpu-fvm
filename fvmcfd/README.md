@@ -257,6 +257,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **变形网格回归算例（2026-12-25）**：`cases/cavity_deform`（cavity_re100 + `deformation amplitude 0.02, omega 2, direction (1 0 0)`）进仓库；`tools/check_deform.py`：跑 20 步与 `cavity_re100` 基线比，要求有限且 max|dp| < 0.05（实测 0.00529）。
 
+
+**统一检查入口（2026-12-25）**：`tools/run_all_checks.py --exe build\fvmcfd.exe` 依次跑 regression / check_rotcyc / check_ami / check_deform 并汇总（清理 `_cur_*.json`）；本次实跑：9 项 PASS + `ALL CHECKS PASSED`。
+
 ## 3. 命令行
 
 ```
