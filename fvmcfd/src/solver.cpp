@@ -2301,6 +2301,8 @@ void Simulation::run()
     launch_copy(phiG_.p, phiGoldOld_.p, nFaces_);
 
     curTime_ = startTime_;
+    double lastWriteT = startTime_;
+    bool wroteLastStep = false;
     const auto wallStart = Clock::now();
     double lastStepMs = 0.0;
 
@@ -2539,8 +2541,20 @@ void Simulation::run()
             }
             std::fflush(stdout);
         }
-        if (!opt_.fieldsDir.empty() && opt_.writeFieldsEvery > 0 && step % opt_.writeFieldsEvery == 0) {
-            writeFields(opt_.fieldsDir, tNew);
+        wroteLastStep = false;
+        if (!opt_.fieldsDir.empty()) {
+            bool doWrite = false;
+            if (opt_.writeFieldsEvery > 0) {
+                doWrite = (step % opt_.writeFieldsEvery == 0);
+            } else if (fc_.time.writeInterval > 0.0) {
+                if (fc_.time.writeControl == "timeStep") {
+                    const long long iv = static_cast<long long>(std::llround(fc_.time.writeInterval));
+                    doWrite = (iv > 0) && (step % iv == 0);
+                } else if (fc_.time.writeControl == "runTime" || fc_.time.writeControl == "adjustableRunTime") {
+                    doWrite = (tNew >= lastWriteT + fc_.time.writeInterval - 1e-12);
+                }
+            }
+            if (doWrite) { writeFields(opt_.fieldsDir, tNew); lastWriteT = tNew; wroteLastStep = true; }
         }
     }
 
@@ -2558,7 +2572,7 @@ void Simulation::run()
         }
         std::printf("  [audit] final max|sum(phi)|=%.4g mean=%.4g bad=%d\n", mx, sum / nCells_, bad);
     }
-    if (!opt_.fieldsDir.empty() && !(opt_.writeFieldsEvery > 0 && steps_ % opt_.writeFieldsEvery == 0)) {
+    if (!opt_.fieldsDir.empty() && !wroteLastStep) {
         writeFields(opt_.fieldsDir, steady_ ? startTime_ + static_cast<double>(steps_)
                                             : curTime_);
     }

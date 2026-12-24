@@ -132,6 +132,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **Boussinesq 浮力源（2026-12-24）**：需要 `0/T` + `constant/temperatureProperties` 的 `beta` / `TRef` + `constant/g`（`value (gx gy gz);`）。动量源 `S = −ρ0·β·(T−TRef)·g·V`（显式加到 mRhs，kernel `launch_buoyancy_source`）。验证：2D 周期通道（nu=alpha=0.01, beta=6, Ra≈4700）热底/冷顶（不稳定分层）→ max|U|=0.568 出现对流；冷底/热顶（稳定）→ max|U|=0 ✓。注：Gr 太高（如 nu=1e-5）时显式源会发散，需合理 Ra。
 
+
+**writeControl / writeInterval（2026-12-24）**：controlDict 的 `writeControl timeStep|runTime|adjustableRunTime` 与 `writeInterval` 生效（给了 `--fields-dir` 且未给 `--write-fields-every` 时）：`timeStep` → `step % round(writeInterval)==0`；`runTime/adjustableRunTime` → `t >= 上次写入 + writeInterval`。循环结束若最后一步没写再补写一次。测：cavity_re100 12 步、writeInterval 5 → 写出时间目录 0.025 / 0.05 / 0.06 ✓；writeControl runTime、writeInterval 0.02 → 0.02 / 0.04 / 0.06 ✓。回归 3 例 PASS diff 0。
+
 ## 3. 命令行
 
 ```
