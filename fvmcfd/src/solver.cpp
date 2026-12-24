@@ -411,6 +411,7 @@ private:
     DBuf<float> cfx0_, cfy0_, cfz0_, cx0_, cy0_, cz0_;
     DBuf<float> sfx0_, sfy0_, sfz0_, kx0_, ky0_, kz0_;
     DBuf<float> cfx_, cfy_, cfz_, cx_, cy_, cz_;
+    DBuf<float> fshx_, fshy_, fshz_;
     DBuf<float> sfx_, sfy_, sfz_, kx_, ky_, kz_;
     DBuf<float> magSf_, delta_, w_, mask_, V_, wallDist_, lesDelta_;
     DBuf<float> phiG_, ugx_, ugy_, ugz_;
@@ -931,6 +932,7 @@ GpuGeom Simulation::buildGeomView() const
     g.delta = delta_.p; g.Kx = kx_.p; g.Ky = ky_.p; g.Kz = kz_.p; g.w = w_.p; g.mask = mask_.p;
     g.Cx = cx_.p; g.Cy = cy_.p; g.Cz = cz_.p; g.V = V_.p; g.wallDist = wallDist_.p;
     g.phiG = phiG_.p; g.ugx = ugx_.p; g.ugy = ugy_.p; g.ugz = ugz_.p;
+    g.faceShiftX = fshx_.p; g.faceShiftY = fshy_.p; g.faceShiftZ = fshz_.p;
     return g;
 }
 
@@ -1001,6 +1003,15 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     upD(cx0_, d3(g.cellCentre, 0)); upD(cy0_, d3(g.cellCentre, 1)); upD(cz0_, d3(g.cellCentre, 2));
     // current geometry = base
     upD(cfx_, d3(g.faceCentre, 0)); upD(cfy_, d3(g.faceCentre, 1)); upD(cfz_, d3(g.faceCentre, 2));
+    {
+        std::vector<double> shx(nFaces_, 0.0), shy(nFaces_, 0.0), shz(nFaces_, 0.0);
+        if (fc_.mesh.faceShift.size() == static_cast<size_t>(nFaces_)) {
+            for (int f = 0; f < nFaces_; ++f) {
+                shx[f] = fc_.mesh.faceShift[f].x; shy[f] = fc_.mesh.faceShift[f].y; shz[f] = fc_.mesh.faceShift[f].z;
+            }
+        }
+        upD(fshx_, shx); upD(fshy_, shy); upD(fshz_, shz);
+    }
     upD(sfx_, d3(g.faceArea, 0)); upD(sfy_, d3(g.faceArea, 1)); upD(sfz_, d3(g.faceArea, 2));
     upD(kx_, d3(g.nonOrth, 0)); upD(ky_, d3(g.nonOrth, 1)); upD(kz_, d3(g.nonOrth, 2));
     upD(cx_, d3(g.cellCentre, 0)); upD(cy_, d3(g.cellCentre, 1)); upD(cz_, d3(g.cellCentre, 2));
@@ -1700,6 +1711,14 @@ void Simulation::writePolyMesh(const std::filesystem::path& dir)
         }
         f << ")\n";
     }
+    if (!m.faceShift.empty()) {
+        std::ofstream f(dir / "faceShift");
+        hdr(f, "vectorField", "faceShift");
+        f << m.faceShift.size() << "\n(\n";
+        for (const auto& sh : m.faceShift) f << '(' << sh.x << ' ' << sh.y << ' ' << sh.z << ")\n";
+        f << ")\n";
+    }
+
 }
 
 // Makes <dir> a self-contained restart case: copies system/ and constant dictionaries

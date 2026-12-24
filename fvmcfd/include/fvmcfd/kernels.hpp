@@ -46,6 +46,9 @@ struct GpuGeom {
     const float* ugx = nullptr;    // mesh velocity at boundary faces (nBFaces)
     const float* ugy = nullptr;
     const float* ugz = nullptr;
+    const float* faceShiftX = nullptr;
+    const float* faceShiftY = nullptr;
+    const float* faceShiftZ = nullptr;
 };
 
 struct GpuU {

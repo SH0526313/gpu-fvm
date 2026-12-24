@@ -830,6 +830,28 @@ void merge_cyclic_patches(PolyMesh& m, const std::string& ctx)
     }
     m.patches = std::move(newPatches);
 }
+
+void read_face_shift(const std::string& path, PolyMesh& mesh)
+{
+    std::string buf;
+    if (!read_file(path, buf)) return;   // optional
+    Lexer lx(buf, path);
+    read_foamfile_header(lx, path);
+    const long long n = expect_int(lx, path, "number of faceShift entries");
+    expect_char(lx, path, '(', "before faceShift list");
+    mesh.faceShift.assign(static_cast<size_t>(n), Vec3{0.0, 0.0, 0.0});
+    for (long long i = 0; i < n; ++i) {
+        expect_char(lx, path, '(', "before faceShift vector");
+        Vec3 v;
+        v.x = expect_double(lx, path, "faceShift x");
+        v.y = expect_double(lx, path, "faceShift y");
+        v.z = expect_double(lx, path, "faceShift z");
+        expect_char(lx, path, ')', "after faceShift vector");
+        mesh.faceShift[static_cast<size_t>(i)] = v;
+    }
+    expect_char(lx, path, ')', "after faceShift list");
+}
+
 void read_cell_zones(const std::string& path, PolyMesh& mesh)
 {
     std::string buf;
@@ -1664,6 +1686,7 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
     }
     read_boundary(meshDir + "/boundary", m);
     merge_cyclic_patches(m, meshDir);
+    read_face_shift(meshDir + "/faceShift", m);
     read_cell_zones(meshDir + "/cellZones", m);
     finalize_topology(m, meshDir);
 

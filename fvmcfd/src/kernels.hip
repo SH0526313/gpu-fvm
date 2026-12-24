@@ -400,9 +400,13 @@ __global__ void k_limit_grad_u(GpuGeom G, const float* Ux, const float* Uy, cons
     for (int idx = G.cfStart[P]; idx < G.cfStart[P + 1]; ++idx) {
         const int f = G.cfFaces[idx];
         if (G.mask[f] == 0.0f) continue;
-        const float ddx = G.Cfx[f] - G.Cx[P];
-        const float ddy = G.Cfy[f] - G.Cy[P];
-        const float ddz = G.Cfz[f] - G.Cz[P];
+        float pcfx = G.Cfx[f], pcfy = G.Cfy[f], pcfz = G.Cfz[f];
+        if (f < G.nIntFaces && G.faceShiftX != nullptr && G.owner[f] != P) {
+            pcfx -= G.faceShiftX[f]; pcfy -= G.faceShiftY[f]; pcfz -= G.faceShiftZ[f];
+        }
+        const float ddx = pcfx - G.Cx[P];
+        const float ddy = pcfy - G.Cy[P];
+        const float ddz = pcfz - G.Cz[P];
         for (int c = 0; c < 3; ++c) {
             const float extrap = gradU[(c * 3 + 0) * n + P] * ddx
                                + gradU[(c * 3 + 1) * n + P] * ddy
@@ -501,9 +505,13 @@ __global__ void k_momentum_assemble(GpuGeom G, GpuU U, const float* phi,
             // linearUpwind explicit correction
             if (convScheme == 2) {
                 const int up = (F >= 0.0f) ? o : nb;
-                const float dx = G.Cfx[f] - G.Cx[up];
-                const float dy = G.Cfy[f] - G.Cy[up];
-                const float dz = G.Cfz[f] - G.Cz[up];
+                float ucfx = G.Cfx[f], ucfy = G.Cfy[f], ucfz = G.Cfz[f];
+                if (f < G.nIntFaces && G.faceShiftX != nullptr && up == nb) {
+                    ucfx -= G.faceShiftX[f]; ucfy -= G.faceShiftY[f]; ucfz -= G.faceShiftZ[f];
+                }
+                const float dx = ucfx - G.Cx[up];
+                const float dy = ucfy - G.Cy[up];
+                const float dz = ucfz - G.Cz[up];
                 const float ex = F * (gradU[(0 * 3 + 0) * n + up] * dx + gradU[(0 * 3 + 1) * n + up] * dy + gradU[(0 * 3 + 2) * n + up] * dz);
                 const float ey = F * (gradU[(1 * 3 + 0) * n + up] * dx + gradU[(1 * 3 + 1) * n + up] * dy + gradU[(1 * 3 + 2) * n + up] * dz);
                 const float ez = F * (gradU[(2 * 3 + 0) * n + up] * dx + gradU[(2 * 3 + 1) * n + up] * dy + gradU[(2 * 3 + 2) * n + up] * dz);
