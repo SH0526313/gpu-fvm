@@ -444,6 +444,8 @@ private:
     DBuf<float> sfx0_, sfy0_, sfz0_, kx0_, ky0_, kz0_;
     DBuf<float> cfx_, cfy_, cfz_, cx_, cy_, cz_;
     DBuf<float> fshx_, fshy_, fshz_;
+    DBuf<float> frax_, fray_, fraz_, frcx_, frcy_, frcz_, frang_;
+    bool haveFaceRot_ = false;
     DBuf<float> sfx_, sfy_, sfz_, kx_, ky_, kz_;
     DBuf<float> magSf_, delta_, w_, mask_, V_, wallDist_, lesDelta_;
     DBuf<float> phiG_, ugx_, ugy_, ugz_;
@@ -984,6 +986,11 @@ GpuGeom Simulation::buildGeomView() const
     g.Cx = cx_.p; g.Cy = cy_.p; g.Cz = cz_.p; g.V = V_.p; g.wallDist = wallDist_.p;
     g.phiG = phiG_.p; g.ugx = ugx_.p; g.ugy = ugy_.p; g.ugz = ugz_.p;
     g.faceShiftX = fshx_.p; g.faceShiftY = fshy_.p; g.faceShiftZ = fshz_.p;
+    if (haveFaceRot_) {
+        g.faceRotAxX = frax_.p; g.faceRotAxY = fray_.p; g.faceRotAxZ = fraz_.p;
+        g.faceRotCx = frcx_.p; g.faceRotCy = frcy_.p; g.faceRotCz = frcz_.p;
+        g.faceRotAngle = frang_.p;
+    }
     return g;
 }
 
@@ -1062,6 +1069,27 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
             }
         }
         upD(fshx_, shx); upD(fshy_, shy); upD(fshz_, shz);
+    }
+    if (fc_.mesh.faceRotAngle.size() == static_cast<size_t>(nFaces_)) {
+        std::vector<double> ax(nFaces_, 0.0), ay(nFaces_, 0.0), az(nFaces_, 0.0);
+        std::vector<double> cxq(nFaces_, 0.0), cyq(nFaces_, 0.0), czq(nFaces_, 0.0), an(nFaces_, 0.0);
+        bool any = false;
+        for (int f = 0; f < nFaces_; ++f) {
+            const double ang = fc_.mesh.faceRotAngle[f];
+            an[f] = ang;
+            if (ang != 0.0) {
+                any = true;
+                const Vec3& A = fc_.mesh.faceRotAxis[f];
+                const Vec3& C = fc_.mesh.faceRotCentre[f];
+                ax[f] = A.x; ay[f] = A.y; az[f] = A.z;
+                cxq[f] = C.x; cyq[f] = C.y; czq[f] = C.z;
+            }
+        }
+        haveFaceRot_ = any;
+        if (any) {
+            upD(frax_, ax); upD(fray_, ay); upD(fraz_, az);
+            upD(frcx_, cxq); upD(frcy_, cyq); upD(frcz_, czq); upD(frang_, an);
+        }
     }
     upD(sfx_, d3(g.faceArea, 0)); upD(sfy_, d3(g.faceArea, 1)); upD(sfz_, d3(g.faceArea, 2));
     upD(kx_, d3(g.nonOrth, 0)); upD(ky_, d3(g.nonOrth, 1)); upD(kz_, d3(g.nonOrth, 2));
@@ -1848,6 +1876,18 @@ void Simulation::writePolyMesh(const std::filesystem::path& dir)
         hdr(f, "vectorField", "faceShift");
         f << m.faceShift.size() << "\n(\n";
         for (const auto& sh : m.faceShift) f << '(' << sh.x << ' ' << sh.y << ' ' << sh.z << ")\n";
+        f << ")\n";
+    }
+    if (!m.faceRotAngle.empty()) {
+        std::ofstream f(dir / "faceRot");
+        hdr(f, "vectorField", "faceRot");
+        f << m.faceRotAngle.size() << "\n(\n";
+        for (size_t i = 0; i < m.faceRotAngle.size(); ++i) {
+            const Vec3& A = i < m.faceRotAxis.size() ? m.faceRotAxis[i] : Vec3{0, 0, 0};
+            const Vec3& C = i < m.faceRotCentre.size() ? m.faceRotCentre[i] : Vec3{0, 0, 0};
+            f << '(' << A.x << ' ' << A.y << ' ' << A.z << ' ' << C.x << ' ' << C.y << ' ' << C.z << ' '
+              << m.faceRotAngle[i] << ")\n";
+        }
         f << ")\n";
     }
 

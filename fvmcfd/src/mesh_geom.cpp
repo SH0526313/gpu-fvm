@@ -275,6 +275,29 @@ MeshGeom computeMeshGeom(const PolyMesh& mesh)
         }
     }
 
+    auto rotateAbout = [](const Vec3& p, const Vec3& ax, const Vec3& cc, double ang) -> Vec3 {
+        const double len = std::sqrt(dot(ax, ax));
+        const Vec3 k = len > 0.0 ? ax * (1.0 / len) : ax;
+        const Vec3 v = p - cc;
+        const double ca = std::cos(ang), sa = std::sin(ang);
+        return cc + v * ca + cross(k, v) * sa + k * (dot(k, v) * (1.0 - ca));
+    };
+    auto hasRot = [&](int f) {
+        return f < static_cast<int>(mesh.faceRotAngle.size()) && mesh.faceRotAngle[f] != 0.0;
+    };
+    // owner frame -> neighbour frame (face image, face centroid, vertices)
+    auto xformFace = [&](int f, const Vec3& p3) -> Vec3 {
+        if (hasRot(f)) return rotateAbout(p3, mesh.faceRotAxis[f], mesh.faceRotCentre[f], mesh.faceRotAngle[f]);
+        if (f < static_cast<int>(mesh.faceShift.size())) return p3 - mesh.faceShift[f];
+        return p3;
+    };
+    // neighbour cell centre -> owner frame
+    auto xformToOwner = [&](int f, const Vec3& c) -> Vec3 {
+        if (hasRot(f)) return rotateAbout(c, mesh.faceRotAxis[f], mesh.faceRotCentre[f], -mesh.faceRotAngle[f]);
+        if (f < static_cast<int>(mesh.faceShift.size())) return c + mesh.faceShift[f];
+        return c;
+    };
+
     // -------------------------------------------------------- cell geometry
     // Signed tetrahedron decomposition around r_c = average of the cell's face
     // centres. Owner side: face fan as given (+). Neighbour side: reversed (-).
@@ -289,8 +312,7 @@ MeshGeom computeMeshGeom(const PolyMesh& mesh)
 
         auto shiftedFaceCentre = [&](int f) -> Vec3 {
             Vec3 cf = geom.faceCentre[f];
-            if (f < nInternal && mesh.owner[f] != c && f < static_cast<int>(mesh.faceShift.size()))
-                cf = cf - mesh.faceShift[f];   // neighbour side: periodic image of the face
+            if (f < nInternal && mesh.owner[f] != c) cf = xformFace(f, cf);   // neighbour side image
             return cf;
         };
         Vec3 rc{0.0, 0.0, 0.0};
@@ -303,15 +325,16 @@ MeshGeom computeMeshGeom(const PolyMesh& mesh)
             const int f = geom.cfFaces[k];
             // Orientation relative to this cell: owner as-is, neighbour reversed.
             const double sgn = (mesh.owner[f] == c) ? 1.0 : -1.0;
-            const Vec3 sh = (f < nInternal && mesh.owner[f] != c && f < static_cast<int>(mesh.faceShift.size()))
-                                ? mesh.faceShift[f] : Vec3{0.0, 0.0, 0.0};
-            const Vec3 rf = geom.faceCentre[f] - sh;
+            const bool otherSide = (f < nInternal && mesh.owner[f] != c);
+            const Vec3 rf = otherSide ? xformFace(f, geom.faceCentre[f]) : geom.faceCentre[f];
             const int s = mesh.faceStart[f];
             const int e = mesh.faceStart[f + 1];
             for (int j = s; j < e; ++j) {
                 const int next = (j + 1 == e) ? s : j + 1;
-                const Vec3 v0 = mesh.points[mesh.faceVerts[j]] - sh;
-                const Vec3 v1 = mesh.points[mesh.faceVerts[next]] - sh;
+                const Vec3 v0p = mesh.points[mesh.faceVerts[j]];
+                const Vec3 v1p = mesh.points[mesh.faceVerts[next]];
+                const Vec3 v0 = otherSide ? xformFace(f, v0p) : v0p;
+                const Vec3 v1 = otherSide ? xformFace(f, v1p) : v1p;
                 const double vol = sgn * dot(rf - rc, cross(v0 - rc, v1 - rc)) / 6.0;
                 vSum += vol;
                 cAcc = cAcc + (rc + rf + v0 + v1) * (vol * 0.25);
@@ -340,7 +363,7 @@ MeshGeom computeMeshGeom(const PolyMesh& mesh)
 
         const int nei = internal ? mesh.neighbour[f] : own;
         Vec3 cNei = internal ? geom.cellCentre[nei] : cf;
-        if (internal && f < static_cast<int>(mesh.faceShift.size())) cNei = cNei + mesh.faceShift[f];
+        if (internal) cNei = xformToOwner(f, cNei);
         const Vec3 d = internal ? (cNei - cOwn) : (cf - cOwn);
         const double dm = mag(d);
         if (!(dm > 0.0) || !std::isfinite(dm)) {

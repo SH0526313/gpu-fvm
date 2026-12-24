@@ -605,6 +605,9 @@ void read_boundary(const std::string& path, PolyMesh& mesh)
             else if (e.key == "nFaces") { p.nFaces = static_cast<int>(node_int(e, path)); hasNFaces = true; }
             else if (e.key == "startFace") { p.startFace = static_cast<int>(node_int(e, path)); hasStart = true; }
             else if (e.key == "neighbourPatch") { p.neighbourPatch = node_word(e, path); }
+            else if (e.key == "transformType") { p.transformType = node_word(e, path); }
+            else if (e.key == "rotationAxis") { p.rotationAxis = node_vec3(e, path); }
+            else if (e.key == "rotationCentre") { p.rotationCentre = node_vec3(e, path); }
             // inGroups, physicalType, ... ignored
         }
         if (!hasType) fail(path, "patch '" + name + "': missing 'type'");
@@ -710,8 +713,36 @@ void merge_cyclic_patches(PolyMesh& m, const std::string& ctx)
         return true;
     };
 
+    auto rotAbout = [](const Vec3& p, Vec3 ax, const Vec3& cc, double ang) -> Vec3 {
+        const double len = std::sqrt(dot(ax, ax));
+        if (len > 0.0) ax = ax * (1.0 / len);
+        const Vec3 v = p - cc;
+        const double ca = std::cos(ang), sa = std::sin(ang);
+        return cc + v * ca + cross(ax, v) * sa + ax * (dot(ax, v) * (1.0 - ca));
+    };
+    auto sameFaceRotated = [&](int fa, int fb, const Vec3& ax, const Vec3& ccq, double ang, double tol) -> bool {
+        const int sa = m.faceStart[fa], ea = m.faceStart[fa + 1];
+        const int sb = m.faceStart[fb], eb = m.faceStart[fb + 1];
+        if (ea - sa != eb - sb) return false;
+        std::vector<char> hit(static_cast<size_t>(eb - sb), 0);
+        for (int j = sa; j < ea; ++j) {
+            const Vec3 q = rotAbout(m.points[m.faceVerts[j]], ax, ccq, ang);
+            int found = -1;
+            for (int k = sb; k < eb; ++k) {
+                if (hit[static_cast<size_t>(k - sb)]) continue;
+                const Vec3 diff = q - m.points[m.faceVerts[k]];
+                if (dot(diff, diff) <= tol * tol) { found = k; break; }
+            }
+            if (found < 0) return false;
+            hit[static_cast<size_t>(found - sb)] = 1;
+        }
+        return true;
+    };
+
     std::vector<std::pair<int, int>> matched;  // (faceA, faceB)
     std::vector<Vec3> matchedShift;            // neighbour-centre shift (-translation) per matched face
+    std::vector<Vec3> matchedRotAxis, matchedRotCentre;
+    std::vector<double> matchedRotAngle;
 
     for (const Pair& pr : pairs) {
         const PolyMesh::Patch& pa = m.patches[pr.a];
@@ -726,6 +757,49 @@ void merge_cyclic_patches(PolyMesh& m, const std::string& ctx)
         }
         ca = ca * (1.0 / n);
         cb = cb * (1.0 / n);
+        const bool rotational = (pa.transformType == "rotational" || pb.transformType == "rotational");
+        if (rotational) {
+            Vec3 ax = pa.rotationAxis;
+            if (mag(ax) < 1e-12) ax = pb.rotationAxis;
+            if (mag(ax) < 1e-12) ax = Vec3{0.0, 0.0, 1.0};
+            ax = ax * (1.0 / mag(ax));
+            const Vec3 ccq = mag(pa.rotationCentre) > 0.0 ? pa.rotationCentre : pb.rotationCentre;
+            const Vec3 va0 = ca - ccq, vb0 = cb - ccq;
+            const Vec3 va = va0 - ax * dot(ax, va0), vb = vb0 - ax * dot(ax, vb0);   // perpendicular to axis
+            const double theta = std::atan2(dot(ax, cross(va, vb)), dot(va, vb));
+            const double tol = 1e-6 * (1.0 + mag(va) + mag(va - vb));
+            std::vector<char> used(static_cast<size_t>(n), 0);
+            for (int k = 0; k < n; ++k) {
+                const int fa = pa.startFace + k;
+                const Vec3 xa = faceCentre(fa);
+                const Vec3 target = rotAbout(xa, ax, ccq, theta);
+                int best = -1; double best2 = 1e300;
+                for (int kk = 0; kk < n; ++kk) {
+                    if (used[static_cast<size_t>(kk)]) continue;
+                    const Vec3 xb = faceCentre(pb.startFace + kk);
+                    const double dd = dot(xb - target, xb - target);
+                    if (dd < best2) { best2 = dd; best = kk; }
+                }
+                if (best < 0 || best2 > tol * tol)
+                    fail(ctx, "cyclic patches '" + pa.name + "' / '" + pb.name + "': cannot match face " +
+                                   std::to_string(fa) + " by rotation");
+                used[static_cast<size_t>(best)] = 1;
+                const int fb = pb.startFace + best;
+                if (!sameFaceRotated(fa, fb, ax, ccq, theta, tol))
+                    fail(ctx, "cyclic patches '" + pa.name + "' / '" + pb.name + "': faces " +
+                                   std::to_string(fa) + " / " + std::to_string(fb) +
+                                   " do not match vertex by vertex under the rotation");
+                if (dot(faceArea(fa), target - xa) >= 0.0)
+                    fail(ctx, "cyclic patches '" + pa.name + "' / '" + pb.name + "': face " +
+                                   std::to_string(fa) + " normal is not outward (rotational)");
+                matched.push_back({fa, fb});
+                matchedShift.push_back(Vec3{0.0, 0.0, 0.0});
+                matchedRotAxis.push_back(ax);
+                matchedRotCentre.push_back(ccq);
+                matchedRotAngle.push_back(theta);
+            }
+            continue;
+        }
         const Vec3 d = cb - ca;   // translation A -> B
         const double tol = 1e-6 * (1.0 + mag(d));
         std::vector<char> used(static_cast<size_t>(n), 0);
@@ -755,6 +829,9 @@ void merge_cyclic_patches(PolyMesh& m, const std::string& ctx)
                                std::to_string(fa) + " normal is not outward (dot(Sf, translation) >= 0)");
             matched.push_back({fa, fb});
             matchedShift.push_back(Vec3{-d.x, -d.y, -d.z});
+            matchedRotAxis.push_back(Vec3{0.0, 0.0, 0.0});
+            matchedRotCentre.push_back(Vec3{0.0, 0.0, 0.0});
+            matchedRotAngle.push_back(0.0);
         }
     }
 
@@ -788,6 +865,7 @@ void merge_cyclic_patches(PolyMesh& m, const std::string& ctx)
             newOwner.push_back(ob);
             newNeigh.push_back(oa);
             matchedShift[k] = Vec3{-matchedShift[k].x, -matchedShift[k].y, -matchedShift[k].z};
+            matchedRotAngle[k] = -matchedRotAngle[k];
         }
     }
     for (int f : keepB) { addFace(f); newOwner.push_back(m.owner[f]); }
@@ -800,6 +878,15 @@ void merge_cyclic_patches(PolyMesh& m, const std::string& ctx)
     m.nFaces = static_cast<int>(m.owner.size());
     m.faceShift.assign(static_cast<size_t>(m.nFaces), Vec3{0.0, 0.0, 0.0});
     for (int k = 0; k < nM; ++k) m.faceShift[nInt0 + k] = matchedShift[static_cast<size_t>(k)];
+    m.faceRotAxis.assign(static_cast<size_t>(m.nFaces), Vec3{0.0, 0.0, 0.0});
+    m.faceRotCentre.assign(static_cast<size_t>(m.nFaces), Vec3{0.0, 0.0, 0.0});
+    m.faceRotAngle.assign(static_cast<size_t>(m.nFaces), 0.0);
+    for (int k = 0; k < nM; ++k) {
+        const size_t idx = static_cast<size_t>(nInt0 + k);
+        m.faceRotAxis[idx] = matchedRotAxis[static_cast<size_t>(k)];
+        m.faceRotCentre[idx] = matchedRotCentre[static_cast<size_t>(k)];
+        m.faceRotAngle[idx] = matchedRotAngle[static_cast<size_t>(k)];
+    }
 
     // patch list: drop cyclic patches, rebuild startFace/nFaces for the rest
     std::vector<PolyMesh::Patch> newPatches;
@@ -862,6 +949,31 @@ void read_face_shift(const std::string& path, PolyMesh& mesh)
         mesh.faceShift[static_cast<size_t>(i)] = v;
     }
     expect_char(lx, path, ')', "after faceShift list");
+}
+
+void read_face_rot(const std::string& path, PolyMesh& mesh)
+{
+    std::string buf;
+    if (!read_file(path, buf)) return;   // optional
+    Lexer lx(buf, path);
+    read_foamfile_header(lx, path);
+    const long long n = expect_int(lx, path, "number of faceRot entries");
+    expect_char(lx, path, '(', "before faceRot list");
+    mesh.faceRotAxis.assign(static_cast<size_t>(n), Vec3{0.0, 0.0, 0.0});
+    mesh.faceRotCentre.assign(static_cast<size_t>(n), Vec3{0.0, 0.0, 0.0});
+    mesh.faceRotAngle.assign(static_cast<size_t>(n), 0.0);
+    for (long long i = 0; i < n; ++i) {
+        expect_char(lx, path, '(', "before faceRot entry");
+        Vec3 A, Cc;
+        A.x = expect_double(lx, path, "ax"); A.y = expect_double(lx, path, "ay"); A.z = expect_double(lx, path, "az");
+        Cc.x = expect_double(lx, path, "cx"); Cc.y = expect_double(lx, path, "cy"); Cc.z = expect_double(lx, path, "cz");
+        const double ang = expect_double(lx, path, "angle");
+        expect_char(lx, path, ')', "after faceRot entry");
+        mesh.faceRotAxis[static_cast<size_t>(i)] = A;
+        mesh.faceRotCentre[static_cast<size_t>(i)] = Cc;
+        mesh.faceRotAngle[static_cast<size_t>(i)] = ang;
+    }
+    expect_char(lx, path, ')', "after faceRot list");
 }
 
 void read_cell_zones(const std::string& path, PolyMesh& mesh)
@@ -1746,6 +1858,7 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
     read_boundary(meshDir + "/boundary", m);
     merge_cyclic_patches(m, meshDir);
     read_face_shift(meshDir + "/faceShift", m);
+    read_face_rot(meshDir + "/faceRot", m);
     read_cell_zones(meshDir + "/cellZones", m);
     finalize_topology(m, meshDir);
 

@@ -6,6 +6,22 @@
 #include <hip/hip_runtime.h>
 #include <cmath>
 
+
+__device__ inline void rot_about_f(float px, float py, float pz, float ax, float ay, float az,
+                                   float cx, float cy, float cz, float ang,
+                                   float& ox, float& oy, float& oz)
+{
+    const float len = sqrtf(ax * ax + ay * ay + az * az);
+    const float inv = len > 0.0f ? 1.0f / len : 0.0f;
+    ax *= inv; ay *= inv; az *= inv;
+    const float vx = px - cx, vy = py - cy, vz = pz - cz;
+    const float ca = cosf(ang), sa = sinf(ang);
+    const float kv = ax * vx + ay * vy + az * vz;
+    const float cxv = ay * vz - az * vy, cyv = az * vx - ax * vz, czv = ax * vy - ay * vx;
+    ox = cx + vx * ca + cxv * sa + ax * kv * (1.0f - ca);
+    oy = cy + vy * ca + cyv * sa + ay * kv * (1.0f - ca);
+    oz = cz + vz * ca + czv * sa + az * kv * (1.0f - ca);
+}
 namespace fvmcfd {
 namespace {
 
@@ -416,8 +432,15 @@ __global__ void k_limit_grad_u(GpuGeom G, const float* Ux, const float* Uy, cons
         const int f = G.cfFaces[idx];
         if (G.mask[f] == 0.0f) continue;
         float pcfx = G.Cfx[f], pcfy = G.Cfy[f], pcfz = G.Cfz[f];
-        if (f < G.nIntFaces && G.faceShiftX != nullptr && G.owner[f] != P) {
-            pcfx -= G.faceShiftX[f]; pcfy -= G.faceShiftY[f]; pcfz -= G.faceShiftZ[f];
+        if (f < G.nIntFaces && G.owner[f] != P) {
+            if (G.faceRotAngle != nullptr && G.faceRotAngle[f] != 0.0f) {
+                float rx, ry, rz;
+                rot_about_f(pcfx, pcfy, pcfz, G.faceRotAxX[f], G.faceRotAxY[f], G.faceRotAxZ[f],
+                            G.faceRotCx[f], G.faceRotCy[f], G.faceRotCz[f], G.faceRotAngle[f], rx, ry, rz);
+                pcfx = rx; pcfy = ry; pcfz = rz;
+            } else if (G.faceShiftX != nullptr) {
+                pcfx -= G.faceShiftX[f]; pcfy -= G.faceShiftY[f]; pcfz -= G.faceShiftZ[f];
+            }
         }
         const float ddx = pcfx - G.Cx[P];
         const float ddy = pcfy - G.Cy[P];
@@ -523,8 +546,15 @@ __global__ void k_momentum_assemble(GpuGeom G, GpuU U, const float* phi,
             if (convScheme == 2) {
                 const int up = (F >= 0.0f) ? o : nb;
                 float ucfx = G.Cfx[f], ucfy = G.Cfy[f], ucfz = G.Cfz[f];
-                if (f < G.nIntFaces && G.faceShiftX != nullptr && up == nb) {
-                    ucfx -= G.faceShiftX[f]; ucfy -= G.faceShiftY[f]; ucfz -= G.faceShiftZ[f];
+                if (f < G.nIntFaces && up == nb) {
+                    if (G.faceRotAngle != nullptr && G.faceRotAngle[f] != 0.0f) {
+                        float rx, ry, rz;
+                        rot_about_f(ucfx, ucfy, ucfz, G.faceRotAxX[f], G.faceRotAxY[f], G.faceRotAxZ[f],
+                                    G.faceRotCx[f], G.faceRotCy[f], G.faceRotCz[f], G.faceRotAngle[f], rx, ry, rz);
+                        ucfx = rx; ucfy = ry; ucfz = rz;
+                    } else if (G.faceShiftX != nullptr) {
+                        ucfx -= G.faceShiftX[f]; ucfy -= G.faceShiftY[f]; ucfz -= G.faceShiftZ[f];
+                    }
                 }
                 const float dx = ucfx - G.Cx[up];
                 const float dy = ucfy - G.Cy[up];

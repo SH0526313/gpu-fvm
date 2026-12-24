@@ -44,6 +44,9 @@ struct PolyMesh {
         int startFace = 0;
         int nFaces = 0;
         std::string neighbourPatch;  // cyclic: paired patch name
+        std::string transformType;   // cyclic: "rotational" or "translational"
+        Vec3 rotationAxis{0.0, 0.0, 1.0};
+        Vec3 rotationCentre{0.0, 0.0, 0.0};
     };
     std::vector<Patch> patches;
     struct CellZone {
@@ -53,6 +56,11 @@ struct PolyMesh {
     std::vector<CellZone> cellZones;
     // per-face shift added to the neighbour cell centre (translation-cyclic merged faces)
     std::vector<Vec3> faceShift;
+    // rotational cyclic merged faces: per-face rotation (axis, centre, angle) mapping the
+    // owner-side face to the neighbour side (angle = 0 -> plain translation via faceShift)
+    std::vector<Vec3> faceRotAxis;
+    std::vector<Vec3> faceRotCentre;
+    std::vector<double> faceRotAngle;
 };
 
 // One boundary-field patch entry, values expanded per face.

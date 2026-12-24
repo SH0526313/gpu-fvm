@@ -46,6 +46,13 @@ struct GpuGeom {
     const float* ugx = nullptr;    // mesh velocity at boundary faces (nBFaces)
     const float* ugy = nullptr;
     const float* ugz = nullptr;
+    const float* faceRotAxX = nullptr;    // rotational cyclic merged faces (null -> none)
+    const float* faceRotAxY = nullptr;
+    const float* faceRotAxZ = nullptr;
+    const float* faceRotCx = nullptr;
+    const float* faceRotCy = nullptr;
+    const float* faceRotCz = nullptr;
+    const float* faceRotAngle = nullptr;
     const float* faceShiftX = nullptr;
     const float* faceShiftY = nullptr;
     const float* faceShiftZ = nullptr;

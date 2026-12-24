@@ -171,6 +171,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **fanSource 局部 ρ + 回归容差（2026-12-24）**：`k_fan_rho_avg` 对每个 fan 按体积加权平均 `rhoThermo_`，momentumSolve 里 fan 的 Δp(Q) 在 comp_ 下用该 fan 的 ρ（jump 项 μ=ρν、0.5ρf|U|）。另外发现 GPU 归约（Co/dt、残差）run-to-run 末位不确定：回归脚本改为 t 用相对容差 1e-4、系数（CL/CD/Cm）用绝对下限 1e-5 加相对容差（`--tol` 默认 1e-5、`--rtol` 1e-4）。回归 3 例 PASS。
 
+
+**旋转 cyclic（2026-12-24）**：cyclic 边界读 `transformType rotational` / `rotationAxis` / `rotationCentre`。配对：A 面绕轴旋转 θ（两 patch 质心在垂直于轴平面内的夹角）后与 B 面按面心+顶点集匹配，并检查 A 外法向；合并后每个面存旋转描述符 `PolyMesh.faceRotAxis/faceRotCentre/faceRotAngle`（`faceShift` 对旋转面为 0）。几何：`mesh_geom` 用该旋转把 neighbour 面/顶点/单元中心变换到 owner 帧（体积/重心/d/w）；kernel：`k_limited_grad`、momentum linearUpwind 对 neighbour 侧用旋转面心（`GpuGeom.faceRot*`）；持久化：`writePolyMesh` 写 `faceRot`，`readFoamCase` 读回。owner<neighbour 交换时角度取反。验证：四分之一圆环纯导热（内壁 0 外壁 1）→ T 沿 θ 均匀，径向对解析 ln(r/r1)/ln(r2/r1) 误差 0.023（nr=4）→ 0.0018（nr=16）✓；写出的 mesh 含 faceRot（2501 B），从 out 目录重启 ok；回归 3 例 PASS。
+
 ## 3. 命令行
 
 ```
