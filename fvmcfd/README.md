@@ -285,6 +285,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **transonic 求解器实验（2026-12-25）**：把 transonic 压力矩阵（含上风对流 → 非对称）从 PCG 换成 BiCGStab：`comp_duct` 30 步 transonic vs base p maxdiff 从 9.4e−4 变成 0.673（p max 0.73 vs 0.056；bicg 24–32 次、resid ~1e−3）；喷管两例 pIt 恢复成 8 但解缓慢发散（p 过冲 1.7e5）。已**暂时回退**到 PCG（check_transonic 重新 PASS 9.4e−4）。结论：transonic 公式本身待重新核对（p_abs 替换 / 边界 / 上风项），不是单纯线性求解器问题。
 
+
+**transonic 公式符号复核（2026-12-25）**：逐项推了我们的 `k_pressure_assemble`(phid) 与 `k_phi_add_conv` 是否自洽——由组装式得到通量应为 `φ = F·p_abs_upwind − rAU∇p·Sf`（F=phid），而 `launch_phi_correct` 给 `−rAU∇p·Sf`、`launch_phi_add_conv` 加 `F·p_abs_up`，**与矩阵一致**；估算 comp_duct 低马赫下对流项 F·pAbs≈0.25 vs 拉普拉斯 ≈25（~1%），与 pcg 版结果（9.4e−4 vs base）量级吻合。因此之前 BiCGStab 版的 0.673 偏差**更像是 bicgstab 求解路径/收敛问题**（p_iters 24–32、resid ~1e−3 就停），而不是 transonic 公式错。待做：核对 ldu bicgstab 在 p 方程上的收敛（tolerance/maxIter）或改用别的非对称求解器。
+
 ## 3. 命令行
 
 ```
