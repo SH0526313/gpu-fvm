@@ -72,7 +72,8 @@ __global__ void k_bc_u(GpuGeom G, const int* bcType,
                        const float* Ux, const float* Uy, const float* Uz,
                        float* Ubx, float* Uby, float* Ubz,
                        float* vfU, float* rfx, float* rfy, float* rfz,
-                       const float* phi, const float* ugx, const float* ugy, const float* ugz)
+                       const float* phi, const float* ugx, const float* ugy, const float* ugz,
+                       const float* rhoFace)
 {
     const long long bf = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (bf >= G.nBFaces) return;
@@ -101,7 +102,7 @@ __global__ void k_bc_u(GpuGeom G, const int* bcType,
         vf = phi[f] < 0.0f ? 1.0f : 0.0f;
     } else if (ty == BCU_PRESSUREINLET) {
         // pressureInletVelocity: U = n * (phi / |Sf|)  (normal velocity taken from the face flux)
-        const float un = ms > 0.0f ? phi[f] / ms : 0.0f;
+        const float un = ms > 0.0f ? (rhoFace ? phi[f] / (ms * rhoFace[bf]) : phi[f] / ms) : 0.0f;
         rx = nx * un; ry = ny * un; rz = nz * un;
         vf = 1.0f;
     }
@@ -1184,11 +1185,12 @@ void launch_bc_u(const GpuGeom& G, const int* bcType,
                  const float* Ux, const float* Uy, const float* Uz,
                  float* Ubx, float* Uby, float* Ubz,
                  float* vfU, float* refUx, float* refUy, float* refUz,
-                 const float* phi, const float* ugx, const float* ugy, const float* ugz)
+                 const float* phi, const float* ugx, const float* ugy, const float* ugz,
+                 const float* rhoFace)
 {
     k_bc_u<<<gridFor(G.nBFaces), kBlock>>>(G, bcType, inRefx, inRefy, inRefz,
                                            Ux, Uy, Uz, Ubx, Uby, Ubz, vfU, refUx, refUy, refUz,
-                                           phi, ugx, ugy, ugz);
+                                           phi, ugx, ugy, ugz, rhoFace);
 }
 
 void launch_bc_p(const GpuGeom& G, const int* bcType, const float* inRef,
@@ -1673,6 +1675,18 @@ void launch_pressure_work(const GpuGeom& G, const float* p, const float* pOld, f
 void launch_ddt_rho_src(const GpuGeom& G, const float* rho, const float* rhoOld, float dt, float* out)
 {
     k_ddt_rho_src<<<gridFor(G.nCells), kBlock>>>(G, rho, rhoOld, dt, out);
+}
+
+__global__ void k_div_arr(long long n, const float* a, const float* b, float* out)
+{
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    out[i] = b[i] != 0.0f ? a[i] / b[i] : 0.0f;
+}
+
+void launch_div_arr(long long n, const float* a, const float* b, float* out)
+{
+    k_div_arr<<<gridFor(n), kBlock>>>(n, a, b, out);
 }
 
 void launch_mu_b(const GpuGeom& G, const float* rho, const float* nutB, float nu, float* out)

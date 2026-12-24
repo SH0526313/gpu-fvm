@@ -456,6 +456,7 @@ private:
     std::vector<int> probeCell_;
     bool comp_ = false;
     DBuf<float> muEff_, muB_, rAUeff_, rhof_, rhoOld_, pSrc_, pOld_, pWorkSrc_;
+    DBuf<float> phiVol_;
     std::ofstream probeFile_;
     DBuf<float> rhoThermo_;
     DBuf<float> inT_, T_, To_, To2_, Tb_, vfT_, refT_, gT_, alphaCell_, alphaB_, srcT_, sinkT_;
@@ -1138,7 +1139,7 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     }
     if (fc_.haveThermo) rhoThermo_.alloc(nCells_, true);
     comp_ = fc_.haveThermo && haveT_;
-    if (comp_) { muEff_.alloc(nCells_, true); muB_.alloc(nBF_, true); rAUeff_.alloc(nCells_, true); rhof_.alloc(nFaces_, true); rhoOld_.alloc(nCells_, true); pSrc_.alloc(nCells_, true); pOld_.alloc(nCells_, true); pWorkSrc_.alloc(nCells_, true); }
+    if (comp_) { muEff_.alloc(nCells_, true); muB_.alloc(nBF_, true); rAUeff_.alloc(nCells_, true); rhof_.alloc(nFaces_, true); rhoOld_.alloc(nCells_, true); pSrc_.alloc(nCells_, true); pOld_.alloc(nCells_, true); pWorkSrc_.alloc(nCells_, true); phiVol_.alloc(nFaces_, true); }
 
     gU_.alloc(9ULL * nCells_, true); gP_.alloc(3ULL * nCells_, true);
     gK_.alloc(3ULL * nCells_, true); gOm_.alloc(3ULL * nCells_, true);
@@ -1264,7 +1265,7 @@ void Simulation::correctPhiForMesh()
     G_ = buildGeomView();
     launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
                 Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
-                phi_.p, ugx_.p, ugy_.p, ugz_.p);
+                phi_.p, ugx_.p, ugy_.p, ugz_.p, comp_ ? rhof_.p : nullptr);
     launch_phi_abs_from_u(G_, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, phiHbyA_.p);
     launch_fill(rAU_.p, 1.0f, nCells_);
     launch_fill(gP_.p, 0.0f, 3LL * nCells_);
@@ -1298,6 +1299,7 @@ void Simulation::correctPhiForMesh()
     }
     launch_phi_correct(G_, phiHbyA_.p, rAU_.p, pcorr_.p, pcorrVf_.p, pcorrZero_.p, gP_.p, phi_.p);
     launch_phi_sub_mesh(G_, phi_.p, phiG_.p);
+    if (comp_) launch_mul_arr(nFaces_, phi_.p, rhof_.p, phi_.p);
     if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
         launch_phi_divergence(G_, phi_.p, divTmp_.p);
         std::vector<float> hd(nCells_);
@@ -1333,7 +1335,7 @@ void Simulation::refreshBcs(double)
     G_ = buildGeomView();
     launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
                 Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
-                phi_.p, ugx_.p, ugy_.p, ugz_.p);
+                phi_.p, ugx_.p, ugy_.p, ugz_.p, comp_ ? rhof_.p : nullptr);
     launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_));
     if (model_ == 1) {
         launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
@@ -1429,7 +1431,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     // refresh BCs and pressure gradient for the current U
     launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
                 Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
-                phi_.p, ugx_.p, ugy_.p, ugz_.p);
+                phi_.p, ugx_.p, ugy_.p, ugz_.p, comp_ ? rhof_.p : nullptr);
     launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_));
     launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
 
@@ -1443,7 +1445,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     if (comp_) launch_mul_arr(nCells_, rhoThermo_.p, rAU_.p, rAUeff_.p);
     launch_phi_hbya(G_, Hx_.p, Hy_.p, Hz_.p, Ubx_.p, Uby_.p, Ubz_.p,
                     Uox_.p, Uoy_.p, Uoz_.p, phiOld_.p, phiGoldOld_.p, rAU_.p,
-                    static_cast<float>(dt_), steady_ ? 0 : (backward_ ? 0 : 1), phiHbyA_.p);
+                    static_cast<float>(dt_), comp_ ? 0 : (steady_ ? 0 : (backward_ ? 0 : 1)), phiHbyA_.p);
     if (comp_) launch_mul_arr(nFaces_, phiHbyA_.p, rhof_.p, phiHbyA_.p);
     // OpenFOAM nNonOrthogonalCorrectors: re-solve the pressure equation with the refreshed
     // non-orthogonal gradient before the final flux/velocity update.
@@ -1517,7 +1519,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     }
     launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
                 Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
-                phi_.p, ugx_.p, ugy_.p, ugz_.p);
+                phi_.p, ugx_.p, ugy_.p, ugz_.p, comp_ ? rhof_.p : nullptr);
 }
 
 void Simulation::turbulenceCorrect(bool finalOuter)
@@ -1548,10 +1550,11 @@ void Simulation::turbulenceCorrect(bool finalOuter)
         prm.tolerance = opt_.absTol;
         prm.relTol = finalOuter ? turbFinalRelTol_ : turbRelTol_;
 
+        if (comp_) launch_div_arr(nFaces_, phi_.p, rhof_.p, phiVol_.p);
         // 3. omega equation
         launch_nu_plus_nut(alphaOmega_.p, nut_.p, static_cast<float>(nu_), diffCell_.p, nCells_);
         GpuS sOm = gpuS(om_, omo_, omo2_, omb_, vfOm_, refOm_);
-        launch_scalar_assemble(G_, sOm, phi_.p, gOm_.p, diffCell_.p, nutB_.p, srcOm_.p, sinkOm_.p,
+        launch_scalar_assemble(G_, sOm, comp_ ? phiVol_.p : phi_.p, gOm_.p, diffCell_.p, nutB_.p, srcOm_.p, sinkOm_.p,
                                dt, backward_, steady_ ? relaxOme_ : 1.0f,
                                steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
         launch_pin_omega_cells(G_, omWallCell_.p, k_.p, static_cast<float>(nu_),
@@ -1565,7 +1568,7 @@ void Simulation::turbulenceCorrect(bool finalOuter)
         launch_k_sources(G_, k_.p, om_.p, gbyNu_.p, nut_.p, divU_.p, srcK_.p, sinkK_.p);
         launch_nu_plus_nut(alphaK_.p, nut_.p, static_cast<float>(nu_), diffCell_.p, nCells_);
         GpuS sK = gpuS(k_, ko_, ko2_, kb_, vfK_, refK_);
-        launch_scalar_assemble(G_, sK, phi_.p, gK_.p, diffCell_.p, nutB_.p, srcK_.p, sinkK_.p,
+        launch_scalar_assemble(G_, sK, comp_ ? phiVol_.p : phi_.p, gK_.p, diffCell_.p, nutB_.p, srcK_.p, sinkK_.p,
                                dt, backward_, steady_ ? relaxKe_ : 1.0f,
                                steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
         { LduSolveResult rK = ldu_->bicgstab(scView_, k_.p, scRhs_.p, prm); lastKResid_ = rK.initialResidual; }
@@ -2359,7 +2362,7 @@ void Simulation::run()
     if (comp_) {
         launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas), rhoThermo_.p, 1.0f);
         launch_face_rho(G_, rhoThermo_.p, rhof_.p);
-        launch_mul_arr(nFaces_, phi_.p, rhof_.p, phi_.p);
+        if (!havePhiFile) launch_mul_arr(nFaces_, phi_.p, rhof_.p, phi_.p);
         launch_copy(rhoThermo_.p, rhoOld_.p, nCells_);
         launch_copy(p_.p, pOld_.p, nCells_);
     }
@@ -2428,6 +2431,11 @@ void Simulation::run()
 
         for (int outer = 0; outer < nOuter_; ++outer) {
             const bool finalOuter = (outer == nOuter_ - 1);
+            if (comp_) {
+                launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas),
+                                  rhoThermo_.p, static_cast<float>(relaxRho_));
+                launch_face_rho(G_, rhoThermo_.p, rhof_.p);
+            }
             refreshBcs(tNew);
             gradientsAll(true);
             updateNu();
@@ -2451,14 +2459,11 @@ void Simulation::run()
             }
         }
 
-        if (fc_.haveThermo && haveT_) {
-            launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas), rhoThermo_.p, static_cast<float>(relaxRho_));
-            launch_face_rho(G_, rhoThermo_.p, rhof_.p);
-        }
         if (haveT_) {
             launch_bc_scalar(G_, bcT_.p, inT_.p, T_.p, Tb_.p, vfT_.p, refT_.p, phi_.p);
             launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
             GpuS sT = gpuS(T_, To_, To2_, Tb_, vfT_, refT_);
+            if (comp_) launch_div_arr(nFaces_, phi_.p, rhof_.p, phiVol_.p);
             if (comp_) {
                 launch_pressure_work(G_, p_.p, pOld_.p, static_cast<float>(dt_), steady_ ? 1 : 0,
                                      gP_.p, Ux_.p, Uy_.p, Uz_.p, rhoThermo_.p,
@@ -2468,7 +2473,7 @@ void Simulation::run()
             prmT.maxIter = opt_.maxIterTurb;
             prmT.tolerance = opt_.absTol;
             prmT.relTol = turbRelTol_;
-            launch_scalar_assemble(G_, sT, phi_.p, gT_.p, alphaCell_.p, alphaB_.p, srcT_.p, sinkT_.p,
+            launch_scalar_assemble(G_, sT, comp_ ? phiVol_.p : phi_.p, gT_.p, alphaCell_.p, alphaB_.p, srcT_.p, sinkT_.p,
                                    static_cast<float>(dt_), backward_, steady_ ? relaxUe_ : 1.0f, steady_ ? 1 : 0,
                                    scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
             { LduSolveResult rT = ldu_->bicgstab(scView_, T_.p, scRhs_.p, prmT); lastTResid_ = rT.initialResidual; }
@@ -2546,7 +2551,8 @@ void Simulation::run()
             (motion_.enabled ? motion_.angleAt(tNew) * 180.0 / kPi : 0.0);
         float coMax = 0.0f;
         if (!steady_) {
-            launch_courant_max(G_, phi_.p, static_cast<float>(dt_), coSum_.p);
+            if (comp_) launch_div_arr(nFaces_, phi_.p, rhof_.p, phiVol_.p);
+            launch_courant_max(G_, comp_ ? phiVol_.p : phi_.p, static_cast<float>(dt_), coSum_.p);
             coSum_.dl(&coMax);
             // OpenFOAM controlDict adjustTimeStep: dt *= maxCo/Co (growth capped at 1.2x, min 0.2x)
             if (fc_.time.adjustTimeStep && coMax > 0.0f) {

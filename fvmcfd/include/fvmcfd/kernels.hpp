@@ -111,7 +111,7 @@ void launch_bc_u(const GpuGeom& G, const int* bcType,
                  const float* Ux, const float* Uy, const float* Uz,
                  float* Ubx, float* Uby, float* Ubz,
                  float* vfU, float* refUx, float* refUy, float* refUz,
-                 const float* phi, const float* ugx, const float* ugy, const float* ugz);
+                 const float* phi, const float* ugx, const float* ugy, const float* ugz, const float* rhoFace = nullptr);
 
 void launch_bc_p(const GpuGeom& G, const int* bcType, const float* inRef,
                  const float* p, float* pb, float* vfP, float* refP,
@@ -206,6 +206,7 @@ void launch_fan_projection(const int* fanOff, const int* fanIdx, const double* f
                            const float* Ux, const float* Uy, const float* Uz,
                            const double* axes, int nFan, double* out);
 void launch_face_rho(const GpuGeom& G, const float* rho, float* rhof);
+void launch_div_arr(long long n, const float* a, const float* b, float* out);
 void launch_mul_arr(long long n, const float* a, const float* b, float* out);
 void launch_pressure_work(const GpuGeom& G, const float* p, const float* pOld, float dt, int steady,
                           const float* gradP, const float* Ux, const float* Uy, const float* Uz,
