@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 namespace fvmcfd {
@@ -1130,6 +1131,38 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
                 bz0[kb] = std::min(bz0[kb], q.z); bz1[kb] = std::max(bz1[kb], q.z);
             }
         }
+        // uniform hash grid over the transformed B faces' bounding boxes (replaces O(na*nb) scan)
+        double gx0 = 1e300, gx1 = -1e300, gy0 = 1e300, gy1 = -1e300, gz0 = 1e300, gz1 = -1e300;
+        for (int kb = 0; kb < nb; ++kb) {
+            gx0 = std::min(gx0, bx0[kb]); gx1 = std::max(gx1, bx1[kb]);
+            gy0 = std::min(gy0, by0[kb]); gy1 = std::max(gy1, by1[kb]);
+            gz0 = std::min(gz0, bz0[kb]); gz1 = std::max(gz1, bz1[kb]);
+        }
+        const double gmax = std::max(1e-30, std::max(gx1 - gx0, std::max(gy1 - gy0, gz1 - gz0)));
+        const int ncell = std::max(1, static_cast<int>(std::cbrt(static_cast<double>(nb)) + 0.5));
+        const double h = gmax / ncell;
+        const double invh = 1.0 / h;
+        auto cellRange = [&](double lo, double hi, double glo, int& c0, int& c1) {
+            c0 = static_cast<int>((lo - glo) * invh);
+            c1 = static_cast<int>((hi - glo) * invh);
+            if (c0 < 0) c0 = 0;
+            if (c1 >= ncell) c1 = ncell - 1;
+            if (c1 < c0) c1 = c0;
+        };
+        auto keyOf = [&](int ix, int iy, int iz) { return ((static_cast<long long>(ix) * 4096 + iy) * 4096 + iz); };
+        std::unordered_map<long long, std::vector<int>> grid;
+        for (int kb = 0; kb < nb; ++kb) {
+            int x0, x1, y0, y1, z0c, z1c;
+            cellRange(bx0[kb], bx1[kb], gx0, x0, x1);
+            cellRange(by0[kb], by1[kb], gy0, y0, y1);
+            cellRange(bz0[kb], bz1[kb], gz0, z0c, z1c);
+            for (int ix = x0; ix <= x1; ++ix)
+                for (int iy = y0; iy <= y1; ++iy)
+                    for (int iz = z0c; iz <= z1c; ++iz)
+                        grid[keyOf(ix, iy, iz)].push_back(kb);
+        }
+        std::vector<int> candMark(static_cast<size_t>(nb), -1);
+        std::vector<int> candList;
 
         // per-face 2D polygons (A in its own plane; B transformed into that plane)
         for (int ka = 0; ka < na; ++ka) {
@@ -1158,7 +1191,23 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
                 az0 = std::min(az0, q.z); az1 = std::max(az1, q.z);
             }
             std::vector<std::pair<int, double>> ov;
-            for (int kb = 0; kb < nb; ++kb) {
+            int cx0, cx1, cy0, cy1, cz0, cz1;
+            cellRange(ax0, ax1, gx0, cx0, cx1);
+            cellRange(ay0, ay1, gy0, cy0, cy1);
+            cellRange(az0, az1, gz0, cz0, cz1);
+            candList.clear();
+            for (int ix = cx0; ix <= cx1; ++ix)
+                for (int iy = cy0; iy <= cy1; ++iy)
+                    for (int iz = cz0; iz <= cz1; ++iz) {
+                        auto it = grid.find(keyOf(ix, iy, iz));
+                        if (it == grid.end()) continue;
+                        for (int kb : it->second) {
+                            if (candMark[static_cast<size_t>(kb)] == ka) continue;
+                            candMark[static_cast<size_t>(kb)] = ka;
+                            candList.push_back(kb);
+                        }
+                    }
+            for (int kb : candList) {
                 const int fb = pb.startFace + kb;
                 if (bx1[kb] < ax0 || bx0[kb] > ax1 || by1[kb] < ay0 || by0[kb] > ay1 ||
                     bz1[kb] < az0 || bz0[kb] > az1) continue;

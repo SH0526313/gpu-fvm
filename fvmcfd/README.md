@@ -221,6 +221,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **transonic 压力方程项（2026-12-24，初版）**：读 PIMPLE `transonic yes`；`phid = psi_f·phiHbyA_vol`（psi_f 由 T 插值），`phiHbyA_mass − interp(psi·p_abs)·phidByPsi = 0`（理想气体精确为零，p_abs = p+pAbs）；压力矩阵加 `fvm::div(phid, p_abs)` 上风迎风（内部面 + 边界）；求解后通量加 `φ += F·p_upwind_abs`（`launch_phi_add_conv`）。验：低马赫 comp_duct（U=0.01）30 步：p base[7.2e−5, 2.17e−3] trans[8.0e−5, 2.19e−3] maxdiff 1.9e−4，T diff 1e−3；原 comp_duct 30 步 p base[−0.0153,0.0557] trans[0.00274,0.0803]；回归+check_rotcyc PASS。**限制**：仅理想气体/静网格；瞬态 ddt(ρ) 用原近似；无 constrainPhid 限幅；缺标准跨音速算例验证（comp_duct 本身跑 ~100 步发散）。
 
+
+**AMI 权重搜索加速（2026-12-24，P2）**：在变换后的 B 面 3D bbox 上建 uniform hash grid（每轴 ncell≈cbrt(nb)），A 面按自己的 bbox 只查格内候选（candMark dedupe），取代 O(na·nb) 全扫。结果逐位不变：coverage [0.9848,0.9989]、entries 32、导热 T [0.1782,0.452,0.7082,0.9125]；回归+check_rotcyc PASS。
+
 ## 3. 命令行
 
 ```
