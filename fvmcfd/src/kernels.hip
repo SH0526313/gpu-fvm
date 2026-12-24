@@ -170,6 +170,8 @@ __global__ void k_bc_u(GpuGeom G, const int* bcType,
     } else if (ty == BCU_FREESTREAM) {
         const float magU = sqrtf(upx * upx + upy * upy + upz * upz);
         vf = magU > 1e-12f ? clamp01(0.5f - 0.5f * (upx * nx + upy * ny + upz * nz) / magU) : 0.5f;
+    } else if (ty == BCU_AMI) {
+        vf = 1.0f;   // ref = inrx/inry/inrz (AMI-interpolated)
     } else if (ty == BCU_INLETOUTLET) {
         vf = phi[f] < 0.0f ? 1.0f : 0.0f;
     } else if (ty == BCU_PRESSUREINLET) {
@@ -231,9 +233,11 @@ __global__ void k_bc_p(GpuGeom G, const int* bcType, const float* inRef,
         vf = 1.0f;
         const float u2 = Ubx[bf] * Ubx[bf] + Uby[bf] * Uby[bf] + Ubz[bf] * Ubz[bf];
         ref = inRef[bf] - 0.5f * (rhoFace ? rhoFace[bf] : rho) * u2;
+    } else if (ty == BCP_AMI) {
+        vf = 1.0f;   // ref = inRef[bf] (AMI-interpolated)
     }
     (void)Ux; (void)Uy; (void)Uz;
-    if (ty != BCP_FIXED && ty != BCP_FREESTREAM && ty != BCP_INLETOUTLET && ty != BCP_TOTALPRESSURE) ref = 0.0f;
+    if (ty != BCP_FIXED && ty != BCP_FREESTREAM && ty != BCP_INLETOUTLET && ty != BCP_TOTALPRESSURE && ty != BCP_AMI) ref = 0.0f;
     vfP[bf] = vf;
     refP[bf] = ref;
     pb[bf] = vf * ref + (1.0f - vf) * p[P];
@@ -257,6 +261,8 @@ __global__ void k_bc_scalar(GpuGeom G, const int* bcType, const float* inRef,
     } else if (ty == BCS_FIXEDGRADIENT) {
         vf = 1.0f;
         ref = fld[P] + inRef[bf] / fmaxf(G.delta[f], 1e-30f);
+    } else if (ty == BCS_AMI) {
+        vf = 1.0f;   // ref = inRef[bf] (AMI-interpolated value kept as-is)
     } else if (ty != BCS_OMEGAWALL) {
         ref = 0.0f;
     }

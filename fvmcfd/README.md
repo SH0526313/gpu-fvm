@@ -191,6 +191,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **cyclicAMI 第一步：面-面重叠权重（2026-12-24）**：`foam_io.cpp` 的 `compute_ami_weights`——读 type `cyclicAMI` patch 对（`neighbourPatch`；可选 `transformType rotational` + `rotationAxis/rotationCentre`，否则用质心差平移/恒等），对每 A 面把 B 面旋/移到 A 帧、投影到 A 平面做 2D 多边形裁剪（Sutherland–Hodgman），面积归一化得权重行（行和=1），存 `PolyMesh.amiRowPtr/amiCol/amiW`（CSR，全局 face 索引）。诊断：`FVMCFD_AMI_DEBUG=1` 打印行数/条目/权重范围；`FVMCFD_AMI_ONLY=1` 读完 case 打印后退出。测：双块非一致圆环接口（r=0.75，内块 8 面/外块 16 面）→ pairs=1 rows=24 entries=32 max|rowsum−1|=3e−8 w∈[0.4965,1] ✓；回归 3 例 PASS。注：**尚未接入求解器**（cyclicAMI 的 field BC 还没映射，也不做耦合）——下一步做边界耦合。
 
+
+**cyclicAMI 第二步：求解器耦合（2026-12-24）**：新增 BC 码 `BCS_AMI` / `BCU_AMI` / `BCP_AMI`（map 加 `cyclicami`）；BC kernel 对 AMI 面 `vf=1`、`ref` 取 `inRef`；solver 包装 `applyBcScalar/applyBcP/applyBcU`：`launch_bc_*` → `amiExchangeScalar/Vector`（按 CSR 权重对目标面 owner cell 的值加权，写入 inRef）→ 再 `launch_bc_*` 让 fb 更新。测：双块非一致圆环接口（r=0.75，8 面 vs 16 面）纯导热（内 0 外 1）→ 3000 步 T 单调 [0.215,0.546 | 0.68,0.904]（rotcyc 等网格细算 [0.186,0.471,0.709,0.913]，一阶误差）；回归 3 例 + check_rotcyc 2 项 PASS。**限制**：一阶显式 Dirichlet 型耦合（非隐式，面值=目标单元面积加权）；矢量场未做旋转 AMI 变换；未做非一致界面通量守恒校正。
+
 ## 3. 命令行
 
 ```

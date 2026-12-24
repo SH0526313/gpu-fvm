@@ -122,6 +122,7 @@ int mapUbc(const std::string& raw)
     if (t == "inletoutlet") return BCU_INLETOUTLET;
     if (t == "pressureinletoutletvelocity") return BCU_INLETOUTLET;
     if (t == "pressureinletvelocity") return BCU_PRESSUREINLET;
+    if (t == "cyclicami") return BCU_AMI;
     if (t == "zerogradient") return BCU_ZEROGRAD;
     if (t == "slip" || t == "symmetry" || t == "symmetryplane") return BCU_SLIP;
     if (t == "empty") return BCU_EMPTY;
@@ -136,6 +137,7 @@ int mapPbc(const std::string& raw)
     if (t == "freestreampressure") return BCP_FREESTREAM;
     if (t == "inletoutlet") return BCP_INLETOUTLET;
     if (t == "totalpressure") return BCP_TOTALPRESSURE;
+    if (t == "cyclicami") return BCP_AMI;
     if (t == "zerogradient" || t == "fixedfluxpressure" || t == "symmetry" || t == "symmetryplane"
         || t == "calculated" || t == "slip") return BCP_ZEROGRAD;
     if (t == "empty") return BCP_EMPTY;
@@ -152,6 +154,7 @@ int mapKbc(const std::string& raw)
     if (t == "turbulentintensitykineticenergyinlet") return BCS_FIXED;
     if (t == "turbulentmixinglengthfrequencyinlet") return BCS_FIXED;
     if (t == "turbulentmixinglengthdissipationrateinlet") return BCS_FIXED;
+    if (t == "cyclicami") return BCS_AMI;
     if (t == "zerogradient" || t == "symmetry" || t == "symmetryplane" || t == "calculated" || t == "slip")
         return BCS_ZEROGRAD;
     if (t == "empty") return BCS_EMPTY;
@@ -167,6 +170,7 @@ int mapObc(const std::string& raw)
     if (t == "fixedgradient") return BCS_FIXEDGRADIENT;
     if (t == "turbulentmixinglengthfrequencyinlet") return BCS_FIXED;
     if (t == "turbulentintensitykineticenergyinlet") return BCS_FIXED;
+    if (t == "cyclicami") return BCS_AMI;
     if (t == "zerogradient" || t == "symmetry" || t == "symmetryplane" || t == "calculated" || t == "slip")
         return BCS_ZEROGRAD;
     if (t == "empty") return BCS_EMPTY;
@@ -446,6 +450,8 @@ private:
     DBuf<float> fshx_, fshy_, fshz_;
     DBuf<float> frax_, fray_, fraz_, frcx_, frcy_, frcz_, frang_;
     bool haveFaceRot_ = false;
+    bool amiOn_ = false;
+    std::vector<int> amiBfs_;
     DBuf<float> sfx_, sfy_, sfz_, kx_, ky_, kz_;
     DBuf<float> magSf_, delta_, w_, mask_, V_, wallDist_, lesDelta_;
     DBuf<float> phiG_, ugx_, ugy_, ugz_;
@@ -545,6 +551,20 @@ private:
     void rotateTo(double theta);
     void translateTo(double t);
     void updateRotDescriptors(double thetaMesh, double t);
+    void amiExchangeScalar(DBuf<float>& cellFld, DBuf<float>& inRef);
+    void amiExchangeVector(DBuf<float>& cellUx, DBuf<float>& cellUy, DBuf<float>& cellUz,
+                           DBuf<float>& irx, DBuf<float>& iry, DBuf<float>& irz);
+    void applyBcScalar(const int* bc, DBuf<float>& inRef, DBuf<float>& fld, DBuf<float>& fb,
+                       DBuf<float>& vf, DBuf<float>& ref, DBuf<float>& phi);
+    void applyBcP(DBuf<int>& bc, DBuf<float>& inRef, DBuf<float>& fld, DBuf<float>& fb,
+                  DBuf<float>& vf, DBuf<float>& ref, DBuf<float>& Ux, DBuf<float>& Uy, DBuf<float>& Uz,
+                  DBuf<float>& Ubx, DBuf<float>& Uby, DBuf<float>& Ubz, float rho, const float* rhoFace);
+    void applyBcU(DBuf<int>& bc, DBuf<float>& inUx, DBuf<float>& inUy, DBuf<float>& inUz,
+                  DBuf<float>& Ux, DBuf<float>& Uy, DBuf<float>& Uz,
+                  DBuf<float>& Ubx, DBuf<float>& Uby, DBuf<float>& Ubz,
+                  DBuf<float>& vfU, DBuf<float>& rfx, DBuf<float>& rfy, DBuf<float>& rfz,
+                  DBuf<float>& phi, DBuf<float>& ugx, DBuf<float>& ugy, DBuf<float>& ugz,
+                  const float* rhof);
     void meshVelocity(double t, double thetaPrev = 0.0);
     void correctPhiForMesh();
     void gradientsAll(bool withTurbGrads);
@@ -1099,6 +1119,15 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     upD(cx_, d3(g.cellCentre, 0)); upD(cy_, d3(g.cellCentre, 1)); upD(cz_, d3(g.cellCentre, 2));
 
     upD(magSf_, g.magSf); upD(delta_, g.delta); upD(w_, g.weight); upD(V_, g.cellVolume);
+    amiOn_ = !fc_.mesh.amiRowPtr.empty();
+    if (amiOn_) {
+        for (int bf = 0; bf < nBF_; ++bf) {
+            const int f = nInt_ + bf;
+            if (f + 1 < static_cast<int>(fc_.mesh.amiRowPtr.size()) &&
+                fc_.mesh.amiRowPtr[static_cast<size_t>(f + 1)] > fc_.mesh.amiRowPtr[static_cast<size_t>(f)])
+                amiBfs_.push_back(bf);
+        }
+    }
     upD(wallDist_, g.wallDistance); upD(lesDelta_, lesDelta);
     mask_.up(mask);
     phiG_.alloc(nFaces_, true); ugx_.alloc(nBF_, true); ugy_.alloc(nBF_, true); ugz_.alloc(nBF_, true);
@@ -1335,9 +1364,7 @@ void Simulation::correctPhiForMesh()
     // U + Uf, solve laplacian(1, pcorr) = div(phi) with pcorr = 0 on patches where p
     // fixes its value (fixedValue / freestreamPressure), then make the flux relative.
     G_ = buildGeomView();
-    launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
-                Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
-                phi_.p, ugx_.p, ugy_.p, ugz_.p, comp_ ? rhof_.p : nullptr);
+    applyBcU(bcU_, inUx_, inUy_, inUz_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, phi_, ugx_, ugy_, ugz_, (comp_ ? rhof_.p : nullptr));
     launch_phi_abs_from_u(G_, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, phiHbyA_.p);
     launch_fill(rAU_.p, 1.0f, nCells_);
     launch_fill(gP_.p, 0.0f, 3LL * nCells_);
@@ -1406,13 +1433,11 @@ void Simulation::gradientsAll(bool withTurbGrads)
 void Simulation::refreshBcs(double)
 {
     G_ = buildGeomView();
-    launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
-                Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
-                phi_.p, ugx_.p, ugy_.p, ugz_.p, comp_ ? rhof_.p : nullptr);
-    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_), comp_ ? rhof_.p : nullptr);
+    applyBcU(bcU_, inUx_, inUy_, inUz_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, phi_, ugx_, ugy_, ugz_, (comp_ ? rhof_.p : nullptr));
+    applyBcP(bcP_, inP_, p_, pb_, vfP_, refP_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, static_cast<float>(rho_), (comp_ ? rhof_.p : nullptr));
     if (model_ == 1) {
-        launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
-        launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
+        applyBcScalar(bcK_.p, inK_, k_, kb_, vfK_, refK_, phi_);
+        applyBcScalar(bcOm_.p, inOm_, om_, omb_, vfOm_, refOm_, phi_);
     }
 }
 
@@ -1429,6 +1454,92 @@ void Simulation::lesUpdate()
     if (model_ == 2) launch_les_smagorinsky(G_, gU_.p, lesDelta_.p, cs_, nut_.p);
     else if (model_ == 3) launch_les_wale(G_, gU_.p, lesDelta_.p, cw_, nut_.p);
     launch_nut_boundary(G_, bcNut_.p, nut_.p, k_.p, static_cast<float>(nu_), Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, nutB_.p);
+}
+
+
+void Simulation::amiExchangeScalar(DBuf<float>& cellFld, DBuf<float>& inRef)
+{
+    if (!amiOn_) return;
+    std::vector<float> hc(static_cast<size_t>(nCells_)), href(static_cast<size_t>(nBF_));
+    cellFld.dl(hc.data()); inRef.dl(href.data());
+    for (int bf : amiBfs_) {
+        const int f = nInt_ + bf;
+        const int b = fc_.mesh.amiRowPtr[static_cast<size_t>(f)];
+        const int e = fc_.mesh.amiRowPtr[static_cast<size_t>(f + 1)];
+        double s = 0.0;
+        for (int k = b; k < e; ++k) {
+            const int tf = fc_.mesh.amiCol[static_cast<size_t>(k)];
+            s += static_cast<double>(fc_.mesh.amiW[static_cast<size_t>(k)]) *
+                 hc[static_cast<size_t>(fc_.mesh.owner[static_cast<size_t>(tf)])];
+        }
+        href[static_cast<size_t>(bf)] = static_cast<float>(s);
+    }
+    inRef.up(href);
+}
+
+void Simulation::amiExchangeVector(DBuf<float>& cellUx, DBuf<float>& cellUy, DBuf<float>& cellUz,
+                                   DBuf<float>& irx, DBuf<float>& iry, DBuf<float>& irz)
+{
+    if (!amiOn_) return;
+    std::vector<float> hx(static_cast<size_t>(nCells_)), hy(static_cast<size_t>(nCells_)), hz(static_cast<size_t>(nCells_));
+    std::vector<float> rx(static_cast<size_t>(nBF_)), ry(static_cast<size_t>(nBF_)), rz(static_cast<size_t>(nBF_));
+    cellUx.dl(hx.data()); cellUy.dl(hy.data()); cellUz.dl(hz.data());
+    irx.dl(rx.data()); iry.dl(ry.data()); irz.dl(rz.data());
+    for (int bf : amiBfs_) {
+        const int f = nInt_ + bf;
+        const int b = fc_.mesh.amiRowPtr[static_cast<size_t>(f)];
+        const int e = fc_.mesh.amiRowPtr[static_cast<size_t>(f + 1)];
+        double sx = 0.0, sy = 0.0, sz = 0.0;
+        for (int k = b; k < e; ++k) {
+            const int tf = fc_.mesh.amiCol[static_cast<size_t>(k)];
+            const int c = fc_.mesh.owner[static_cast<size_t>(tf)];
+            const double w = static_cast<double>(fc_.mesh.amiW[static_cast<size_t>(k)]);
+            sx += w * hx[static_cast<size_t>(c)];
+            sy += w * hy[static_cast<size_t>(c)];
+            sz += w * hz[static_cast<size_t>(c)];
+        }
+        rx[static_cast<size_t>(bf)] = static_cast<float>(sx);
+        ry[static_cast<size_t>(bf)] = static_cast<float>(sy);
+        rz[static_cast<size_t>(bf)] = static_cast<float>(sz);
+    }
+    irx.up(rx); iry.up(ry); irz.up(rz);
+}
+
+void Simulation::applyBcScalar(const int* bc, DBuf<float>& inRef, DBuf<float>& fld, DBuf<float>& fb,
+                               DBuf<float>& vf, DBuf<float>& ref, DBuf<float>& phi)
+{
+    launch_bc_scalar(G_, bc, inRef.p, fld.p, fb.p, vf.p, ref.p, phi.p);
+    if (amiOn_) {
+        amiExchangeScalar(fld, inRef);
+        launch_bc_scalar(G_, bc, inRef.p, fld.p, fb.p, vf.p, ref.p, phi.p);
+    }
+}
+
+void Simulation::applyBcP(DBuf<int>& bc, DBuf<float>& inRef, DBuf<float>& fld, DBuf<float>& fb,
+                          DBuf<float>& vf, DBuf<float>& ref, DBuf<float>& Ux, DBuf<float>& Uy, DBuf<float>& Uz,
+                          DBuf<float>& Ubx, DBuf<float>& Uby, DBuf<float>& Ubz, float rho, const float* rhoFace)
+{
+    launch_bc_p(G_, bc.p, inRef.p, fld.p, fb.p, vf.p, ref.p, Ux.p, Uy.p, Uz.p, Ubx.p, Uby.p, Ubz.p, rho, rhoFace);
+    if (amiOn_) {
+        amiExchangeScalar(fld, inRef);
+        launch_bc_p(G_, bc.p, inRef.p, fld.p, fb.p, vf.p, ref.p, Ux.p, Uy.p, Uz.p, Ubx.p, Uby.p, Ubz.p, rho, rhoFace);
+    }
+}
+
+void Simulation::applyBcU(DBuf<int>& bc, DBuf<float>& inUx, DBuf<float>& inUy, DBuf<float>& inUz,
+                          DBuf<float>& Ux, DBuf<float>& Uy, DBuf<float>& Uz,
+                          DBuf<float>& Ubx, DBuf<float>& Uby, DBuf<float>& Ubz,
+                          DBuf<float>& vfU, DBuf<float>& rfx, DBuf<float>& rfy, DBuf<float>& rfz,
+                          DBuf<float>& phi, DBuf<float>& ugx, DBuf<float>& ugy, DBuf<float>& ugz,
+                          const float* rhof)
+{
+    launch_bc_u(G_, bc.p, inUx.p, inUy.p, inUz.p, Ux.p, Uy.p, Uz.p, Ubx.p, Uby.p, Ubz.p,
+                vfU.p, rfx.p, rfy.p, rfz.p, phi.p, ugx.p, ugy.p, ugz.p, rhof);
+    if (amiOn_) {
+        amiExchangeVector(Ux, Uy, Uz, inUx, inUy, inUz);
+        launch_bc_u(G_, bc.p, inUx.p, inUy.p, inUz.p, Ux.p, Uy.p, Uz.p, Ubx.p, Uby.p, Ubz.p,
+                    vfU.p, rfx.p, rfy.p, rfz.p, phi.p, ugx.p, ugy.p, ugz.p, rhof);
+    }
 }
 
 void Simulation::momentumSolve(bool finalOuter)
@@ -1510,10 +1621,8 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
         launch_ddt_rho_src(G_, p_.p, pOld_.p, rhoThermo_.p, rhoOld_.p, T_.p, static_cast<float>(fc_.Rgas),
                            static_cast<float>(dt_), pSrc_.p);
     // refresh BCs and pressure gradient for the current U
-    launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
-                Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
-                phi_.p, ugx_.p, ugy_.p, ugz_.p, comp_ ? rhof_.p : nullptr);
-    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_), comp_ ? rhof_.p : nullptr);
+    applyBcU(bcU_, inUx_, inUy_, inUz_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, phi_, ugx_, ugy_, ugz_, (comp_ ? rhof_.p : nullptr));
+    applyBcP(bcP_, inP_, p_, pb_, vfP_, refP_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, static_cast<float>(rho_), (comp_ ? rhof_.p : nullptr));
     launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
 
     // HbyA from current U and the momentum matrix
@@ -1577,7 +1686,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
         }
     }
     if (no < nNonOrthe_) {
-        launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_), comp_ ? rhof_.p : nullptr);
+        applyBcP(bcP_, inP_, p_, pb_, vfP_, refP_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, static_cast<float>(rho_), (comp_ ? rhof_.p : nullptr));
         launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
     }
     }
@@ -1592,7 +1701,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     // SIMPLE: explicit pressure field relaxation before the velocity corrector
     // (OpenFOAM p.relax(); the flux above uses the unrelaxed solved p).
     if (steadyPRelax) launch_p_relax(G_, p_.p, pOldRelax_.p, relaxPe_);
-    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_), comp_ ? rhof_.p : nullptr);
+    applyBcP(bcP_, inP_, p_, pb_, vfP_, refP_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, static_cast<float>(rho_), (comp_ ? rhof_.p : nullptr));
     launch_grad_scalar(G_, p_.p, pb_.p, gP_.p);
     launch_update_u(G_, Hx_.p, Hy_.p, Hz_.p, rAU_.p, gP_.p, Ux_.p, Uy_.p, Uz_.p);
     if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
@@ -1600,9 +1709,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
         debugScalar("|gradP| comp", gP_);
         debugVec3("U after project", Ux_, Uy_, Uz_);
     }
-    launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
-                Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
-                phi_.p, ugx_.p, ugy_.p, ugz_.p, comp_ ? rhof_.p : nullptr);
+    applyBcU(bcU_, inUx_, inUy_, inUz_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, phi_, ugx_, ugy_, ugz_, (comp_ ? rhof_.p : nullptr));
 }
 
 void Simulation::turbulenceCorrect(bool finalOuter)
@@ -1613,10 +1720,10 @@ void Simulation::turbulenceCorrect(bool finalOuter)
 
     if (model_ == 1) {
         // 1. gradients and wall-cell omega
-        launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
-        launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
+        applyBcScalar(bcK_.p, inK_, k_, kb_, vfK_, refK_, phi_);
+        applyBcScalar(bcOm_.p, inOm_, om_, omb_, vfOm_, refOm_, phi_);
         launch_omega_wall_cells(G_, bcOm_.p, k_.p, static_cast<float>(nu_), om_.p);
-        launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
+        applyBcScalar(bcOm_.p, inOm_, om_, omb_, vfOm_, refOm_, phi_);
         launch_grad_scalar(G_, k_.p, kb_.p, gK_.p);
         launch_grad_scalar(G_, om_.p, omb_.p, gOm_.p);
 
@@ -1644,7 +1751,7 @@ void Simulation::turbulenceCorrect(bool finalOuter)
                                scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
         { LduSolveResult rOm = ldu_->bicgstab(scView_, om_.p, scRhs_.p, prm); lastOmResid_ = rOm.initialResidual; }
         launch_sst_bounds(G_, k_.p, om_.p, static_cast<float>(nu_), 1e-15f);
-        launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
+        applyBcScalar(bcOm_.p, inOm_, om_, omb_, vfOm_, refOm_, phi_);
         launch_grad_scalar(G_, om_.p, omb_.p, gOm_.p);
 
         // 4. k equation (sources use updated omega)
@@ -1656,7 +1763,7 @@ void Simulation::turbulenceCorrect(bool finalOuter)
                                steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
         { LduSolveResult rK = ldu_->bicgstab(scView_, k_.p, scRhs_.p, prm); lastKResid_ = rK.initialResidual; }
         launch_sst_bounds(G_, k_.p, om_.p, static_cast<float>(nu_), 1e-15f);
-        launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
+        applyBcScalar(bcK_.p, inK_, k_, kb_, vfK_, refK_, phi_);
         launch_grad_scalar(G_, k_.p, kb_.p, gK_.p);
         launch_grad_scalar(G_, om_.p, omb_.p, gOm_.p);
 
@@ -2407,9 +2514,7 @@ void Simulation::run()
         }
     }
     G_ = buildGeomView();
-    launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
-                Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
-                phi_.p, ugx_.p, ugy_.p, ugz_.p);
+    applyBcU(bcU_, inUx_, inUy_, inUz_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, phi_, ugx_, ugy_, ugz_, (comp_ ? rhof_.p : nullptr));
     if (havePhiFile) {
         // phi read from the written time directory is the previous step's pressure-corrected
         // relative flux; keep it (exact continuation for stationary cases, and the ddtCorr
@@ -2421,15 +2526,13 @@ void Simulation::run()
         correctPhiForMesh();
     } else {
         launch_phi_from_u(G_, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, phi_.p);
-        launch_bc_u(G_, bcU_.p, inUx_.p, inUy_.p, inUz_.p, Ux_.p, Uy_.p, Uz_.p,
-                    Ubx_.p, Uby_.p, Ubz_.p, vfU_.p, rfx_.p, rfy_.p, rfz_.p,
-                    phi_.p, ugx_.p, ugy_.p, ugz_.p);
+        applyBcU(bcU_, inUx_, inUy_, inUz_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, phi_, ugx_, ugy_, ugz_, (comp_ ? rhof_.p : nullptr));
         launch_phi_from_u(G_, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, phi_.p);
     }
-    launch_bc_p(G_, bcP_.p, inP_.p, p_.p, pb_.p, vfP_.p, refP_.p, Ux_.p, Uy_.p, Uz_.p, Ubx_.p, Uby_.p, Ubz_.p, static_cast<float>(rho_));
+    applyBcP(bcP_, inP_, p_, pb_, vfP_, refP_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, static_cast<float>(rho_), (comp_ ? rhof_.p : nullptr));
     if (model_ == 1) {
-        launch_bc_scalar(G_, bcK_.p, inK_.p, k_.p, kb_.p, vfK_.p, refK_.p, phi_.p);
-        launch_bc_scalar(G_, bcOm_.p, inOm_.p, om_.p, omb_.p, vfOm_.p, refOm_.p, phi_.p);
+        applyBcScalar(bcK_.p, inK_, k_, kb_, vfK_, refK_, phi_);
+        applyBcScalar(bcOm_.p, inOm_, om_, omb_, vfOm_, refOm_, phi_);
     }
     gradientsAll(true);
     updateNu();
@@ -2558,7 +2661,7 @@ void Simulation::run()
         }
 
         if (haveT_) {
-            launch_bc_scalar(G_, bcT_.p, inT_.p, T_.p, Tb_.p, vfT_.p, refT_.p, phi_.p);
+            applyBcScalar(bcT_.p, inT_, T_, Tb_, vfT_, refT_, phi_);
             launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
             GpuS sT = gpuS(T_, To_, To2_, Tb_, vfT_, refT_);
             if (comp_) launch_div_arr(nFaces_, phi_.p, rhof_.p, phiVol_.p);
@@ -2575,7 +2678,7 @@ void Simulation::run()
                                    static_cast<float>(dt_), backward_, steady_ ? relaxUe_ : 1.0f, steady_ ? 1 : 0,
                                    scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
             { LduSolveResult rT = ldu_->bicgstab(scView_, T_.p, scRhs_.p, prmT); lastTResid_ = rT.initialResidual; }
-            launch_bc_scalar(G_, bcT_.p, inT_.p, T_.p, Tb_.p, vfT_.p, refT_.p, phi_.p);
+            applyBcScalar(bcT_.p, inT_, T_, Tb_, vfT_, refT_, phi_);
             launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
         }
 
