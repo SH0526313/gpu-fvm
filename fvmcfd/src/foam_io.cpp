@@ -2043,6 +2043,7 @@ void read_solution_settings(FoamCase& c, const std::string& system_dir)
         if (const DictNode* t = find_exact(ps, "consistent")) p.consistent = node_bool(*t, ctx);
         if (const DictNode* t = find_exact(ps, "correctPhi")) p.correctPhi = node_bool(*t, ctx);
         if (const DictNode* t = find_exact(ps, "correctMeshPhi")) p.correctMeshPhi = node_bool(*t, ctx);
+        if (const DictNode* t = find_exact(ps, "transonic")) p.transonic = node_bool(*t, ctx);
         if (const DictNode* t = find_exact(ps, "pRefCell")) p.pRefCell = static_cast<int>(node_int(*t, ctx));
         if (const DictNode* t = find_exact(ps, "pRefValue")) p.pRefValue = node_scalar(*t, ctx);
     }

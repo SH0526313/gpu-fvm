@@ -218,6 +218,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **nutkRoughWallFunction 粗糙壁面（2026-12-24）**：按 OpenFOAM-12 源码移植：KsPlus = u*·Ks/ν（u*=Cmu^0.25·√k），E 分段：KsPlus<2.25 → 9.8；<90 → 9.8/((KsPlus−2.25)/87.75+Cs·KsPlus)^sin(0.4258(ln KsPlus−0.811))；≥90 → 9.8/(1+Cs·KsPlus)；yPlusMin=e/E，yPlus=max(u*·y/ν, yPlusMin)，nut=ν·max(yPlus·κ/ln(E·yPlus)−1,0)，并保留 OpenFOAM 的 0.5×/2× 上下限。新增 BCN_NUTKROUGH、mapNutBc 映射、每面 Ks/Cs 解析（field dict 的 `Ks`/`Cs`，uniform 或列表）→ 显存 ksB_/csB_。验：kOmegaSST 通道算例 50 步，底壁 nut 粗糙 mean 1.31e-3 vs 光滑 1.56e-4；回归+check_rotcyc PASS。
 
+
+**transonic 压力方程项（2026-12-24，初版）**：读 PIMPLE `transonic yes`；`phid = psi_f·phiHbyA_vol`（psi_f 由 T 插值），`phiHbyA_mass − interp(psi·p_abs)·phidByPsi = 0`（理想气体精确为零，p_abs = p+pAbs）；压力矩阵加 `fvm::div(phid, p_abs)` 上风迎风（内部面 + 边界）；求解后通量加 `φ += F·p_upwind_abs`（`launch_phi_add_conv`）。验：低马赫 comp_duct（U=0.01）30 步：p base[7.2e−5, 2.17e−3] trans[8.0e−5, 2.19e−3] maxdiff 1.9e−4，T diff 1e−3；原 comp_duct 30 步 p base[−0.0153,0.0557] trans[0.00274,0.0803]；回归+check_rotcyc PASS。**限制**：仅理想气体/静网格；瞬态 ddt(ρ) 用原近似；无 constrainPhid 限幅；缺标准跨音速算例验证（comp_duct 本身跑 ~100 步发散）。
+
 ## 3. 命令行
 
 ```

@@ -482,6 +482,8 @@ private:
     DBuf<int> bcT_;
     std::vector<int> probeCell_;
     bool comp_ = false;
+    bool transonic_ = false;
+    DBuf<float> phid_;
     DBuf<float> muEff_, muB_, rAUeff_, rhof_, rhoOld_, pSrc_, pOld_, pWorkSrc_;
     DBuf<float> phiVol_;
     std::ofstream probeFile_;
@@ -1264,6 +1266,7 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     }
     if (fc_.haveThermo) rhoThermo_.alloc(nCells_, true);
     comp_ = fc_.haveThermo && haveT_;
+    transonic_ = comp_ && fc_.pimple.transonic;
     if (comp_) { muEff_.alloc(nCells_, true); muB_.alloc(nBF_, true); rAUeff_.alloc(nCells_, true); rhof_.alloc(nFaces_, true); rhoOld_.alloc(nCells_, true); pSrc_.alloc(nCells_, true); pOld_.alloc(nCells_, true); pWorkSrc_.alloc(nCells_, true); phiVol_.alloc(nFaces_, true); }
 
     gU_.alloc(9ULL * nCells_, true); gP_.alloc(3ULL * nCells_, true);
@@ -1433,7 +1436,7 @@ void Simulation::correctPhiForMesh()
     launch_fill(gP_.p, 0.0f, 3LL * nCells_);
     launch_pressure_assemble(G_, rAU_.p, phiHbyA_.p, pcorrVf_.p, pcorrZero_.p, gP_.p,
                              pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p, nullptr,
-                             nullptr, 0.0f, nullptr, 1.0f);
+                             nullptr, 0.0f, nullptr, 1.0f, nullptr, 0.0f);
     if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, 0.0f);
     launch_fill(pcorr_.p, 0.0f, nCells_);
     LduSolverParams prm;
@@ -1770,7 +1773,12 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     launch_phi_hbya(G_, Hx_.p, Hy_.p, Hz_.p, Ubx_.p, Uby_.p, Ubz_.p,
                     Uox_.p, Uoy_.p, Uoz_.p, phiOld_.p, phiGoldOld_.p, rAU_.p,
                     static_cast<float>(dt_), comp_ ? 0 : (steady_ ? 0 : (backward_ ? 0 : 1)), phiHbyA_.p);
-    if (comp_) launch_mul_arr(nFaces_, phiHbyA_.p, rhof_.p, phiHbyA_.p);
+    if (transonic_) {
+        if (!phid_.p) phid_.alloc(nFaces_, true);
+        launch_transonic_phid(G_, phiHbyA_.p, T_.p, static_cast<float>(fc_.Rgas), phid_.p);
+        // phiHbyA_mass - interp(psi*p)*phidByPsi = 0 for a perfect gas
+        launch_fill(phiHbyA_.p, 0.0f, nFaces_);
+    } else if (comp_) launch_mul_arr(nFaces_, phiHbyA_.p, rhof_.p, phiHbyA_.p);
     // OpenFOAM nNonOrthogonalCorrectors: re-solve the pressure equation with the refreshed
     // non-orthogonal gradient before the final flux/velocity update.
     // SIMPLE relaxes the pressure FIELD after the solve (p.relax()), not the equation:
@@ -1782,7 +1790,8 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
                              pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p,
                              (comp_ && !steady_) ? pSrc_.p : nullptr,
                              (comp_ && !steady_) ? T_.p : nullptr, static_cast<float>(fc_.Rgas), pOld_.p,
-                             static_cast<float>(dt_));
+                             static_cast<float>(dt_), transonic_ ? phid_.p : nullptr,
+                             transonic_ ? static_cast<float>(fc_.pAbs) : 0.0f);
     if (pSingular_) launch_pin_pressure(pDiag_.p, pRhs_.p, pRefCell_, pRefValue_);
 
     LduSolverParams prm;
@@ -1826,6 +1835,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     }
 
     launch_phi_correct(G_, phiHbyA_.p, comp_ ? rAUeff_.p : rAU_.p, p_.p, vfP_.p, refP_.p, gP_.p, phi_.p);
+    if (transonic_) launch_phi_add_conv(G_, phid_.p, p_.p, vfP_.p, refP_.p, static_cast<float>(fc_.pAbs), phi_.p);
     if (amiOn_) amiConservePhi();
     if (opt_.verbose && (debugStep_ > 0 ? curStep_ == debugStep_ : curStep_ <= 2)) {
         launch_phi_divergence(G_, phiHbyA_.p, divTmp_.p);

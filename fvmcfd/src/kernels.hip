@@ -776,7 +776,8 @@ __global__ void k_pressure_assemble(GpuGeom G, const float* rAU, const float* ph
                                     const float* vfP, const float* refP, const float* gradP,
                                     float* diag, float* upper, float* lower, float* rhs,
                                     float* aface, const float* srcCell,
-                                    const float* T, float Rgas, const float* pOld, float dt)
+                                    const float* T, float Rgas, const float* pOld, float dt,
+                                    const float* phid, float pAbs)
 {
     const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (P >= G.nCells) return;
@@ -798,17 +799,29 @@ __global__ void k_pressure_assemble(GpuGeom G, const float* rAU, const float* ph
             const float gpz = w * gradP[2 * n + o] + (1.0f - w) * ngz;
             const float corr = rAUf * (G.Kx[f] * gpx + G.Ky[f] * gpy + G.Kz[f] * gpz);
             dp += a;
+            float uup = -a, llo = -a;
+            if (phid) {
+                // transonic term fvm::div(phid, p_abs), p_abs = p + pAbs, upwind
+                const float F = phid[f];
+                if (isOwn) { if (F >= 0.0f) dp += F; else uup += F; rp -= F * pAbs; }
+                else { if (F <= 0.0f) dp += -F; else llo -= F; rp += F * pAbs; }
+            }
             if (isOwn) {
-                upper[f] = -a;
+                upper[f] = uup;
                 if (aface) aface[f] = a;   // AGMG sign convention: A*x = diag*x - aface*x_nb
                 rp += -phiHbyA[f] + corr;
             }
-            else { lower[f] = -a; rp += phiHbyA[f] - corr; }
+            else { lower[f] = llo; rp += phiHbyA[f] - corr; }
         } else {
             const int bf = f - G.nIntFaces;
             const float a = rAU[P] * G.magSf[f] * G.delta[f] * vfP[bf];
             dp += a;
             rp += a * refP[bf] - phiHbyA[f];
+            if (phid) {
+                const float F = phid[f];
+                dp += F * (1.0f - vfP[bf]);
+                rp -= F * (vfP[bf] * refP[bf] + pAbs);
+            }
         }
     }
     if (srcCell) rp += srcCell[P];
@@ -1500,11 +1513,58 @@ void launch_pressure_assemble(const GpuGeom& G, const float* rAU, const float* p
                               const float* vfP, const float* refP, const float* gradP,
                               float* diag, float* upper, float* lower, float* rhs,
                               float* aface, const float* srcCell,
-                              const float* T, float Rgas, const float* pOld, float dt)
+                              const float* T, float Rgas, const float* pOld, float dt,
+                              const float* phid, float pAbs)
 {
     k_pressure_assemble<<<gridFor(G.nCells), kBlock>>>(G, rAU, phiHbyA, vfP, refP, gradP,
                                                        diag, upper, lower, rhs, aface, srcCell,
-                                                       T, Rgas, pOld, dt);
+                                                       T, Rgas, pOld, dt, phid, pAbs);
+}
+
+__global__ void k_transonic_phid(GpuGeom G, const float* phiVolH, const float* T, float Rgas, float* phid)
+{
+    const long long f = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (f >= G.nFaces) return;
+    float psi;
+    if (f < G.nIntFaces) {
+        const int o = G.owner[f], nb = G.neighbour[f];
+        const float w = G.w[f];
+        const float pso = 1.0f / (Rgas * fmaxf(T[o], 1e-6f));
+        const float psn = 1.0f / (Rgas * fmaxf(T[nb], 1e-6f));
+        psi = w * pso + (1.0f - w) * psn;
+    } else {
+        const int P = G.owner[f];
+        psi = 1.0f / (Rgas * fmaxf(T[P], 1e-6f));
+    }
+    phid[f] = psi * phiVolH[f];
+}
+
+void launch_transonic_phid(const GpuGeom& G, const float* phiVolH, const float* T, float Rgas, float* phid)
+{
+    k_transonic_phid<<<gridFor(G.nFaces), kBlock>>>(G, phiVolH, T, Rgas, phid);
+}
+
+__global__ void k_phi_add_conv(GpuGeom G, const float* phid, const float* p,
+                               const float* vfP, const float* refP, float pAbs, float* phi)
+{
+    const long long f = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (f >= G.nFaces) return;
+    if (f < G.nIntFaces) {
+        const float F = phid[f];
+        const float pu = ((F >= 0.0f) ? p[G.owner[f]] : p[G.neighbour[f]]) + pAbs;
+        phi[f] += F * pu;
+    } else {
+        const int bf = (int)(f - G.nIntFaces);
+        const int P = G.owner[f];
+        const float pface = vfP[bf] * refP[bf] + (1.0f - vfP[bf]) * p[P] + pAbs;
+        phi[f] += phid[f] * pface;
+    }
+}
+
+void launch_phi_add_conv(const GpuGeom& G, const float* phid, const float* p,
+                         const float* vfP, const float* refP, float pAbs, float* phi)
+{
+    k_phi_add_conv<<<gridFor(G.nFaces), kBlock>>>(G, phid, p, vfP, refP, pAbs, phi);
 }
 
 void launch_pin_pressure(float* diag, float* rhs, int refCell, float refValue)

@@ -147,6 +147,7 @@ struct PimpleSettings {
     bool consistent = false;
     bool correctPhi = true;
     bool correctMeshPhi = true;
+    bool transonic = false;
     int pRefCell = -1;
     double pRefValue = 0.0;
     SolverTionSettings pSolver;
