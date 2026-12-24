@@ -339,6 +339,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **根因找到 + OF-12 参照闭合（2026-12-25）**：OF-12 `isothermalFluid` 参照算例跑通（E:\blueCFD-Core\2024\ofuser-of12\run\of12_nozzle_gentle，同网格/BC/transonic，100 步稳定：max|U| 1.377→23.70，p_gauge∈[−42.8, 396.6]）。对照发现 fvmcfd 的 `rhoThermo` 在压力求解后不刷新 → 步首 `rhoOld←rhoThermo` 落后两级时间层（`rhoOld=ρ(p^{n−2})`），`k_ddt_rho_src` 的第一 corrector 非零（本应为 0）→ p 方程瞬态项退化成二阶差分，只有曲壁（二维 p 演化）才显。修复：outer 的 pressureCorrector 循环之后立刻 `launch_thermo_rho`+`launch_face_rho`（对齐 OF `thermo_.correctRho`）。结果：`nozzle_gentle` 100 步 finite，**max|U|=23.696（OF 23.70）**、**p_gauge [−43.62, 396.09]（OF [−42.8, 396.6]）** 逐位吻合；`check_transonic` 0.000545；新增 `cases/nozzle_gentle` + check_transonic 的喷嘴 100 步基准检查；13 项全 PASS。注：更高压比的喷管（U=50、p 50000/−20000）仍 NaN，另查。
 
+
+**强喷管（M≈1）续（2026-12-25）**：修了 rho 时序后，`nozzle_unsteady`（U 入口 50、p 入口 gauge 50000 / 出口 −20000、slip、transonic yes）在 dt=0.001 仍 NaN；dt=0.0002（声学 CFL≈1.7）100 步 finite：t=0.02 时 Umax=456.7（**M=1.44**）、p_gauge [−77368, 36449]；dt=5e−5 100 步 Umax=200（M=0.63）。→ 高马赫算例现在能跑（声速 CFL 限制），M≈1 基准有希望；已让 of12-ref 跑同一强 BC 的 OF-12 参照作对照。
+
 ## 3. 命令行
 
 ```
