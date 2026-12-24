@@ -245,6 +245,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **per-patch 通量汇总（2026-12-25）**：`writeJson` 增加 `meta.patch_flux`——每个 patch 的 Σφ（不可压为体积流量，comp_ 为质量流量）。验：bench3d_duct 10 步 → inlet −0.25、outlet +0.25、其余 0、total −4.66e−10 ✓；全套 check PASS。
 
+
+**变形网格小修（2026-12-25）**：deformTo 里同步重算 `lesDelta_`（empty patch 面 sqrt 面积 / cbrt(V)）；deform 与 rotational cyclic / cyclicAMI 同时出现时 setup 直接抛错（描述符会失效）。回归 3 例 PASS + deform 冒烟正常。
+
 ## 3. 命令行
 
 ```

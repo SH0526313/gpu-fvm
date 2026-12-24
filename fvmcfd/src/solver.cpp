@@ -1012,6 +1012,8 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
         deformMotion_ = fc.motion.deformation;
         deformAmp_ = fc.motion.deformAmp; deformOmega_ = fc.motion.deformOmega; deformDir_ = fc.motion.deformDir;
         if (deformMotion_) { deformMesh_ = fc.mesh; deformBasePoints_ = fc.mesh.points; }
+        if (deformMotion_ && (!fc.mesh.faceRotAngle.empty() || !fc.mesh.amiRowPtr.empty()))
+            throw std::runtime_error("deformation motion is not supported together with rotational cyclic or cyclicAMI");
         motion_.mode = 0;
         motion_.hasTable = fc.motion.hasOmegaTable && !fc.motion.omegaTable.empty();
         motion_.table = fc.motion.omegaTable;
@@ -1458,6 +1460,21 @@ void Simulation::deformTo(double t)
     cx_.up(d3(g.cellCentre, 0)); cy_.up(d3(g.cellCentre, 1)); cz_.up(d3(g.cellCentre, 2));
     upD2(magSf_, g.magSf); upD2(delta_, g.delta); upD2(w_, g.weight); upD2(V_, g.cellVolume);
     upD2(wallDist_, g.wallDistance);
+    {
+        // LES delta: sqrt(face area) on empty patches (2D), cbrt(V) otherwise
+        std::vector<float> ld(static_cast<size_t>(nCells_), 0.0f);
+        for (const auto& P : deformMesh_.patches) {
+            if (lowerStr(P.type) != "empty") continue;
+            for (int face = P.startFace; face < P.startFace + P.nFaces; ++face) {
+                const int c = deformMesh_.owner[static_cast<size_t>(face)];
+                ld[static_cast<size_t>(c)] = std::max(ld[static_cast<size_t>(c)],
+                                                      static_cast<float>(std::sqrt(g.magSf[static_cast<size_t>(face)])));
+            }
+        }
+        for (int c = 0; c < nCells_; ++c)
+            if (ld[static_cast<size_t>(c)] <= 0.0f) ld[static_cast<size_t>(c)] = static_cast<float>(std::cbrt(g.cellVolume[static_cast<size_t>(c)]));
+        lesDelta_.up(ld);
+    }
     {
         std::vector<float> src(static_cast<size_t>(nCells_), 0.0f);
         const double inv = 1.0 / std::max(dt_, 1e-30);
