@@ -1,6 +1,7 @@
 // language: C++, file: src/main.cpp, target: Windows 11, MSVC (C++17)
 // fvmcfd command-line front end: run | sweep | devices | --version | --help
 #include "fvmcfd/cli.hpp"
+#include "fvmcfd/amr.hpp"
 #include "fvmcfd/foam_io.hpp"
 #include "fvmcfd/solver.hpp"
 
@@ -419,6 +420,34 @@ int cli_main(int argc, char** argv, const std::function<int(const FoamCase&, con
 
 int main(int argc, char** argv)
 {
+    if (argc > 1 && std::string(argv[1]) == "refine") {
+        try {
+            std::string caseDir, outCase, timeName = "0";
+            int levels = 1;
+            for (int i = 2; i < argc; ++i) {
+                const std::string a = argv[i];
+                auto next = [&]() -> std::string {
+                    if (i + 1 >= argc) throw std::runtime_error("missing value for " + a);
+                    return argv[++i];
+                };
+                if (a == "--case") caseDir = next();
+                else if (a == "--out-case") outCase = next();
+                else if (a == "--time") timeName = next();
+                else if (a == "--levels") levels = std::stoi(next());
+                else if (a == "--help") {
+                    std::cout << "Usage: fvmcfd refine --case <dir> --out-case <dir> [--time 0] [--levels N]\n";
+                    return 0;
+                } else throw std::runtime_error("unknown refine option '" + a + "'");
+            }
+            if (caseDir.empty() || outCase.empty()) throw std::runtime_error("refine: --case and --out-case are required");
+            fvmcfd::writeRefinedCase(caseDir, timeName, outCase, levels);
+            std::cout << "refined: " << outCase << "\n";
+            return 0;
+        } catch (const std::exception& e) {
+            std::cerr << "error: " << e.what() << "\n";
+            return 1;
+        }
+    }
     return cli_main(argc, argv, [](const FoamCase& fc, const RunOptions& opt) -> int {
         runSimulation(fc, opt);
         return 0;

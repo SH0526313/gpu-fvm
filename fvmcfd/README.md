@@ -348,6 +348,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **transonic 压力对流改 vanAlbada 限制器（2026-12-25）**：按 OF `Gauss vanAlbada`（`LimitedScheme.T.C` 的 `r = 2·(d·gradc)/gradf − 1`，ψ = r(r+1)/(r²+1)，权重 wf = ψ·w_lin + (1−ψ)·upwind）实现 `fvmcfd_van_albada_weight`，用于 `k_pressure_assemble` 的 `div(phid,p)` 项（矩阵权重）与 `k_phi_add_conv`（通量更新），`phidW_` 存权重。结果：nozzle_hot 300 步 max_M **1.62 → 1.884**（OF-12 vanAlbada 参照 1.92）；nozzle_gentle 100 步 23.698（OF 23.70）；`check_transonic` comp_duct 0.000492；全套 check PASS（hot 阈值改 1.85–1.98）。
 
+
+**AMR 第一步：静态 uniform refineMesh（2026-12-25）**：新增 `amr.hpp/cpp` + `fvmcfd refine --case <in> --out-case <out> [--time 0] [--levels N]`：全六面体网格每个单元 2×2×2 细分（8 子单元；新点=顶点+边中点+面心+cell 心；子面按顶点集去重、owner<neighbour；边界子面继承 patch），场按父单元零阶赋值重写 internalField，system/constant 字典复制。测：cavity_re100（1024 单元）x1 → 8192 单元，体积全正且相等（1.22e−6），solver 能跑；`tools/check_amr.py` 加入 run_all_checks（全套 6 脚本全 PASS）。限制：仅全六面体、不支持 cyclic/AMI；**未做局部加密/悬挂界面/动态 AMR**（下一步）。
+
 ## 3. 命令行
 
 ```
