@@ -1117,6 +1117,19 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
         std::vector<double> areaA(static_cast<size_t>(na), 0.0), areaB(static_cast<size_t>(nb), 0.0);
         for (int k = 0; k < na; ++k) areaA[static_cast<size_t>(k)] = mag(faceArea(pa.startFace + k));
         for (int k = 0; k < nb; ++k) areaB[static_cast<size_t>(k)] = mag(faceArea(pb.startFace + k));
+        // pre-transform the B face vertices once per pair + 3D bounding boxes for rejection
+        std::vector<std::vector<Vec3>> bPts(static_cast<size_t>(nb));
+        std::vector<double> bx0(nb, 1e300), bx1(nb, -1e300), by0(nb, 1e300), by1(nb, -1e300), bz0(nb, 1e300), bz1(nb, -1e300);
+        for (int kb = 0; kb < nb; ++kb) {
+            const int fb = pb.startFace + kb;
+            for (int j = m.faceStart[fb]; j < m.faceStart[fb + 1]; ++j) {
+                const Vec3 q = transformBtoA(m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])]);
+                bPts[static_cast<size_t>(kb)].push_back(q);
+                bx0[kb] = std::min(bx0[kb], q.x); bx1[kb] = std::max(bx1[kb], q.x);
+                by0[kb] = std::min(by0[kb], q.y); by1[kb] = std::max(by1[kb], q.y);
+                bz0[kb] = std::min(bz0[kb], q.z); bz1[kb] = std::max(bz1[kb], q.z);
+            }
+        }
 
         // per-face 2D polygons (A in its own plane; B transformed into that plane)
         for (int ka = 0; ka < na; ++ka) {
@@ -1137,17 +1150,36 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
             // bounding box of A in-plane
             double minx = 1e300, maxx = -1e300, miny = 1e300, maxy = -1e300;
             for (const P2& q : polyA) { minx = std::min(minx, q.x); maxx = std::max(maxx, q.x); miny = std::min(miny, q.y); maxy = std::max(maxy, q.y); }
+            double ax0 = 1e300, ax1 = -1e300, ay0 = 1e300, ay1 = -1e300, az0 = 1e300, az1 = -1e300;
+            for (int j = m.faceStart[fa]; j < m.faceStart[fa + 1]; ++j) {
+                const Vec3& q = m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])];
+                ax0 = std::min(ax0, q.x); ax1 = std::max(ax1, q.x);
+                ay0 = std::min(ay0, q.y); ay1 = std::max(ay1, q.y);
+                az0 = std::min(az0, q.z); az1 = std::max(az1, q.z);
+            }
             std::vector<std::pair<int, double>> ov;
             for (int kb = 0; kb < nb; ++kb) {
                 const int fb = pb.startFace + kb;
+                if (bx1[kb] < ax0 || bx0[kb] > ax1 || by1[kb] < ay0 || by0[kb] > ay1 ||
+                    bz1[kb] < az0 || bz0[kb] > az1) continue;
                 std::vector<P2> polyB;
-                for (int j = m.faceStart[fb]; j < m.faceStart[fb + 1]; ++j)
-                    polyB.push_back(proj(transformBtoA(m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])])));
+                for (const Vec3& q : bPts[static_cast<size_t>(kb)]) polyB.push_back(proj(q));
                 if (polyB.size() < 3) continue;
                 double bminx = 1e300, bmaxx = -1e300, bminy = 1e300, bmaxy = -1e300;
                 for (const P2& q : polyB) { bminx = std::min(bminx, q.x); bmaxx = std::max(bmaxx, q.x); bminy = std::min(bminy, q.y); bmaxy = std::max(bmaxy, q.y); }
                 if (bmaxx < minx || bminx > maxx || bmaxy < miny || bminy > maxy) continue;
                 if (poly_area2d(polyB) < 0.0) std::reverse(polyB.begin(), polyB.end());
+                {
+                    // Sutherland-Hodgman needs a convex clip polygon
+                    const size_t nbv = polyB.size();
+                    for (size_t i = 0; i < nbv; ++i) {
+                        const P2& a0 = polyB[i], a1 = polyB[(i + 1) % nbv], a2 = polyB[(i + 2) % nbv];
+                        const double cr = (a1.x - a0.x) * (a2.y - a1.y) - (a1.y - a0.y) * (a2.x - a1.x);
+                        if (cr < -1e-12 * std::max(areaB[static_cast<size_t>(kb)], 1e-30)) {
+                            fail(ctx, "cyclicAMI face " + std::to_string(fb) + " is not convex (convex clip assumed)");
+                        }
+                    }
+                }
                 std::vector<P2> inter = poly_clip(polyA, polyB);
                 if (inter.size() < 3) continue;
                 const double a2 = std::fabs(poly_area2d(inter));

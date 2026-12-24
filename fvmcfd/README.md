@@ -212,6 +212,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **AMI exchange GPU 化（2026-12-24，审码 P2-2）**：新 kernel `k_ami_exchange_scalar / k_ami_exchange_vector`（每 boundary face 一线程、按 bc 类型门控、CSR 加权、dP/dQ 距离加权混合、行旋转）；setup 把 AMI CSR 权重/距离/旋转数组上传显存（amiRowPtrD_/amiColD_/amiWD_/amiDPD_/amiDQD_/amiRotAxD_…）；applyBc 包装改调 kernel，去掉每次 BC 调用的 host dl 与循环。验：结果与 host 版逐位一致（T [0.1799,0.4564,0.711,0.9134]；守恒 sum=1.79e-7）；回归+check_rotcyc PASS。
 
+
+**AMI 权重计算打磨（2026-12-24，P2）**：B 面顶点每个 pair 只做一次变换（预存 `bPts`+3D bbox），候选筛选改用 A/B 3D bbox（原先每个 A 面重算全部 B 投影）；clip 多边形 polyB 增加凸性检查（不凸 → fail `not convex (convex clip assumed)`）。权重条目 48→32（3D bbox 去掉投影假重叠），coverage [0.9848,0.9989]；AMI 导热 [0.1782,0.452,0.7082,0.9125]（参考 0.186,0.471,0.709,0.913）；回归+check_rotcyc PASS。
+
 ## 3. 命令行
 
 ```
