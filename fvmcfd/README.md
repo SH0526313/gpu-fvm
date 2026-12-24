@@ -276,6 +276,9 @@ inverseDistance { movingPatches ( movingWall ); displacement table ((0 (0 0 0)) 
 ```
 moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary 点 0；内部点用移动面中心的 `1/d²` 逆距离权重（初始化时预计算归一化权重）；得到新点位置后走统一 `applyDeformedPoints`（重算 MeshGeom + 上传、volSrc、lesDelta）；mesh velocity 同 deformation（`k_mesh_velocity_disp`），每步 correctPhi。与 rotational cyclic / cyclicAMI / translational cyclic / flowRateInlet / comp 瞬态互斥（throw）。验：`cases/invdist_cavity`（cavity movingWall 上移 0.02 @ t=0.1）20 步 finite，p maxdiff vs 静态基线 0.3246（运动生效）；`check_deform.py` 已加该检查；全套 check PASS。
 
+
+**transonic M≈1 基准尝试（2026-12-25，未成）**：用 python 生成了 2D 收敛-扩张喷管网格（80×16=1280 cells，h(x)=0.30+0.15(1+cos(2πx/3))）+ 总压入口 (totalPressure p0=5e4, pressureInletVelocity) / 低静压出口 (−2e4) / slip 壁 / T=1000 / steady SIMPLE / transonic yes。结果：稳态 momentum 残差 NaN（rAU~1e25，p 停留在 0），降低 M（固定 U=10、p 出口 0，并加 relaxationFactors p 0.3 / U 0.7）后仍发散（U 涨到 293 并继续）。结论：现有稳态 SIMPLE+可压缩耦合对这个喷管 setup 不稳定，M≈1 基准还缺（需要先修稳态可压缩松弛/BC 搭配）。喷管算例留在 `aero40_work/nozzle_trans`（scratch，未入库）。
+
 ## 3. 命令行
 
 ```
