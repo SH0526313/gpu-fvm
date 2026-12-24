@@ -18,6 +18,7 @@
 #include <string_view>
 #include <utility>
 #include <unordered_map>
+#include <array>
 #include <vector>
 
 namespace fvmcfd {
@@ -1033,9 +1034,80 @@ static std::vector<P2> poly_clip(const std::vector<P2>& subject, const std::vect
     }
     return out;
 }
+static bool poly_is_convex(const std::vector<P2>& p)
+{
+    const size_t n = p.size();
+    if (n < 3) return false;
+    const double a2 = std::fabs(poly_area2d(p));
+    for (size_t i = 0; i < n; ++i) {
+        const P2& a0 = p[i], a1 = p[(i + 1) % n], a2p = p[(i + 2) % n];
+        const double cr = (a1.x - a0.x) * (a2p.y - a1.y) - (a1.y - a0.y) * (a2p.x - a1.x);
+        if (cr < -1e-12 * std::max(a2, 1e-30)) return false;
+    }
+    return true;
+}
+// ear clipping triangulation for a simple (possibly concave) polygon; assumes CCW or fixes it
+static std::vector<std::array<P2, 3>> poly_triangulate(std::vector<P2> poly)
+{
+    std::vector<std::array<P2, 3>> tris;
+    if (poly.size() < 3) return tris;
+    if (poly_area2d(poly) < 0.0) std::reverse(poly.begin(), poly.end());
+    std::vector<int> idx(poly.size());
+    for (size_t i = 0; i < idx.size(); ++i) idx[i] = static_cast<int>(i);
+    auto cr = [](const P2& a, const P2& b, const P2& c) {
+        return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    };
+    auto inside = [&](const P2& p, const P2& a, const P2& b, const P2& c) {
+        // count boundary-touching vertices as inside: a diagonal passing through a vertex
+        // must also reject the ear (otherwise the clipped polygon becomes degenerate)
+        const double c1 = cr(a, b, p), c2 = cr(b, c, p), c3 = cr(c, a, p);
+        return (c1 >= -1e-14 && c2 >= -1e-14 && c3 >= -1e-14);
+    };
+    size_t guard = 0;
+    while (idx.size() > 3 && guard++ < idx.size() * idx.size() + 16) {
+        bool clipped = false;
+        for (size_t i = 0; i < idx.size(); ++i) {
+            const int ia = idx[(i + idx.size() - 1) % idx.size()], ib = idx[i], ic = idx[(i + 1) % idx.size()];
+            const P2& a0 = poly[ia]; const P2& b0 = poly[ib]; const P2& c0 = poly[ic];
+            if (cr(a0, b0, c0) <= 1e-18) continue;   // reflex / degenerate ear
+            bool anyIn = false;
+            for (int k : idx) {
+                if (k == ia || k == ib || k == ic) continue;
+                if (inside(poly[k], a0, b0, c0)) { anyIn = true; break; }
+            }
+            if (anyIn) continue;
+            tris.push_back({a0, b0, c0});
+            idx.erase(idx.begin() + static_cast<std::ptrdiff_t>(i));
+            clipped = true;
+            break;
+        }
+        if (!clipped) break;   // no ear found (self-intersecting / degenerate)
+    }
+    if (idx.size() == 3) {
+        tris.push_back({poly[idx[0]], poly[idx[1]], poly[idx[2]]});
+    }
+    return tris;
+}
 
 void compute_ami_weights(PolyMesh& m, const std::string& ctx)
 {
+    if (std::getenv("FVMCFD_AMI_POLY_TEST")) {
+        // L-shaped concave polygon (area 3) clipped by an axis square [0,1.5]^2
+        std::vector<P2> L{{0, 0}, {2, 0}, {2, 1}, {1, 1}, {1, 2}, {0, 2}};
+        std::vector<P2> sq{{0, 0}, {1.5, 0}, {1.5, 1.5}, {0, 1.5}};
+        const bool convex = poly_is_convex(L);
+        const auto tris = poly_triangulate(L);
+        double triSum = 0.0;
+        for (const auto& tr : tris) triSum += std::fabs(poly_area2d(std::vector<P2>{tr[0], tr[1], tr[2]}));
+        double clipSum = 0.0;
+        for (const auto& tr : tris) {
+            std::vector<P2> tri{tr[0], tr[1], tr[2]};
+            std::vector<P2> inter = poly_clip(sq, tri);
+            if (inter.size() >= 3) clipSum += std::fabs(poly_area2d(inter));
+        }
+        std::printf("[ami-poly] L-shape: convex=%d area=%.6f triArea=%.6f triCount=%d clipArea=%.6f (expect 3,3,4 tris,2)\n",
+                    (int)convex, poly_area2d(L), triSum, (int)tris.size(), clipSum);
+    }
     struct Pair { int a, b; };
     std::vector<Pair> pairs;
     for (size_t i = 0; i < m.patches.size(); ++i) {
@@ -1218,20 +1290,22 @@ void compute_ami_weights(PolyMesh& m, const std::string& ctx)
                 for (const P2& q : polyB) { bminx = std::min(bminx, q.x); bmaxx = std::max(bmaxx, q.x); bminy = std::min(bminy, q.y); bmaxy = std::max(bmaxy, q.y); }
                 if (bmaxx < minx || bminx > maxx || bmaxy < miny || bminy > maxy) continue;
                 if (poly_area2d(polyB) < 0.0) std::reverse(polyB.begin(), polyB.end());
-                {
-                    // Sutherland-Hodgman needs a convex clip polygon
-                    const size_t nbv = polyB.size();
-                    for (size_t i = 0; i < nbv; ++i) {
-                        const P2& a0 = polyB[i], a1 = polyB[(i + 1) % nbv], a2 = polyB[(i + 2) % nbv];
-                        const double cr = (a1.x - a0.x) * (a2.y - a1.y) - (a1.y - a0.y) * (a2.x - a1.x);
-                        if (cr < -1e-12 * std::max(areaB[static_cast<size_t>(kb)], 1e-30)) {
-                            fail(ctx, "cyclicAMI face " + std::to_string(fb) + " is not convex (convex clip assumed)");
-                        }
+                double a2 = 0.0;
+                if (poly_is_convex(polyB)) {
+                    std::vector<P2> inter = poly_clip(polyA, polyB);
+                    if (inter.size() >= 3) a2 = std::fabs(poly_area2d(inter));
+                } else {
+                    // concave clip polygon: Sutherland-Hodgman needs convex clips, so
+                    // triangulate B (ear clipping) and sum the clipped triangle areas
+                    const auto tris = poly_triangulate(polyB);
+                    if (tris.empty())
+                        fail(ctx, "cyclicAMI face " + std::to_string(fb) + " is not convex and triangulation failed");
+                    for (const auto& tr : tris) {
+                        std::vector<P2> tri{tr[0], tr[1], tr[2]};
+                        std::vector<P2> inter = poly_clip(polyA, tri);
+                        if (inter.size() >= 3) a2 += std::fabs(poly_area2d(inter));
                     }
                 }
-                std::vector<P2> inter = poly_clip(polyA, polyB);
-                if (inter.size() < 3) continue;
-                const double a2 = std::fabs(poly_area2d(inter));
                 if (a2 <= 1e-12 * std::max(areaA[static_cast<size_t>(ka)], 1e-30)) continue;
                 ov.push_back({fb, a2});
             }

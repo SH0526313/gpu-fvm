@@ -263,6 +263,9 @@ GPU 侧 faceShift：`GpuGeom.faceShiftX/Y/Z`，cellLimited 梯度与 linearUpwin
 
 **transonic 回归检查（2026-12-25）**：`cases/comp_duct` 进仓库 + `tools/check_transonic.py`（跑 30 步，临时 copy 的 fvSolution 注入 `transonic yes`，断言 max|dp| vs 非 transonic < 0.01；实测 9.4e−4）；`run_all_checks.py` 已加入该检查。
 
+
+**AMI 凹多边形裁剪（2026-12-25）**：`compute_ami_weights` 的 clip 多边形 polyB 不再对非凸面直接 fail：`poly_is_convex` 判非凸时用 ear clipping（`poly_triangulate`，边界接触顶点也算 inside 以拒绝穿过顶点的对角）三角化后逐片裁剪求和。自检（`FVMCFD_AMI_POLY_TEST=1`）：L 形凹多边形 area 3.0 → triArea 3.0（4 片）→ 与 [0,1.5]² 正方形相交 clipArea 2.0 ✓；check_ami 结果不变；全套检查 PASS。
+
 ## 3. 命令行
 
 ```
