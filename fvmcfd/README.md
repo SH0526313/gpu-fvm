@@ -405,6 +405,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **Mach 差定位实验（2026-12-25）**：把 fvmcfd nozzle_hot(t=0.06) 与 OF-12 逐单元对比：OF Umax 606.73 vs fvmcfd ~570；max|dU| 出现在 x≈2.7–2.8 贴壁单元（OF 547 vs fvmcfd 117），p 范围 OF [−76862, 46184] vs fvmcfd [−94135, 37285]。据此试改 slip 边界的动量处理（对称型：法向分量 Dirichlet 投影值 vf=1）→ Umax 554.5 (M 1.753) 反而更差（改前 1.804）→ 已回退 kernels.hip。剩余嫌疑：整体耗散（ddtCorr 近似/dev2/vanAlbada 权重细节）而非单一边界项。
 
+
+**ddtCorr 对齐 OF（2026-12-25）**：`k_phi_hbya_comp_ddtcorr` 改为 OF `EulerDdtScheme::ddtCorr(rho,U,phi,rhoUf)` 的拼法——插值 `rhoOld*Uold`（cell 乘积）而不是 `rho*interp(Uold)`（新增 rhoOld 入参）。效果：nozzle_hot max_M 1.804→**1.824**（OF 1.92）、gentle 23.634、comp_duct 2e−6，check 全 PASS。
+
 ## 3. 命令行
 
 ```

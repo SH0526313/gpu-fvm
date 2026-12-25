@@ -379,7 +379,8 @@ __global__ void k_phi_hbya(GpuGeom G, const float* Hx, const float* Hy, const fl
 
 __global__ void k_phi_hbya_comp_ddtcorr(GpuGeom G, const float* phiHbyAvol, const float* phiOld,
                                          const float* Uox, const float* Uoy, const float* Uoz,
-                                         const float* rhof, const float* rAUeff, float dt, float* out)
+                                         const float* rhof, const float* rAUeff, float dt, float* out,
+                                         const float* rhoOld)
 {
     const long long f = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (f >= G.nFaces) return;
@@ -388,16 +389,18 @@ __global__ void k_phi_hbya_comp_ddtcorr(GpuGeom G, const float* phiHbyAvol, cons
         const int own = G.owner[f], nei = G.neighbour[f];
         const float w = G.w[f], omw = 1.0f - w;
         float nux = Uox[nei], nuy = Uoy[nei], nuz = Uoz[nei];
+        const float nro = rhoOld ? rhoOld[nei] : 1.0f;
         cyc_to_owner(G, f, nux, nuy, nuz);
-        const float ux = w * Uox[own] + omw * nux;
-        const float uy = w * Uoy[own] + omw * nuy;
-        const float uz = w * Uoz[own] + omw * nuz;
-        const float fluxUold = ux * G.Sfx[f] + uy * G.Sfy[f] + uz * G.Sfz[f];
+        // OF ddtCorr(rho,U,phi,rhoUf): (phi.oldTime() - interpolate(rho.oldTime()*U.oldTime()) & Sf)
+        const float ro = rhoOld ? rhoOld[own] : 1.0f;
+        const float fluxUold = (w * ro * Uox[own] + omw * nro * nux) * G.Sfx[f]
+                             + (w * ro * Uoy[own] + omw * nro * nuy) * G.Sfy[f]
+                             + (w * ro * Uoz[own] + omw * nro * nuz) * G.Sfz[f];
         const float rho = rhof[f];
-        const float corr = phiOld[f] - rho * fluxUold;          // mass flux mismatch (old phi - rho*U_old.Sf)
+        const float corr = phiOld[f] - fluxUold;               // mass flux mismatch
         const float coeff = 1.0f - fminf(fabsf(corr) / (fabsf(phiOld[f]) + 1e-15f), 1.0f);
-        const float rAUf = w * rAUeff[own] + omw * rAUeff[nei]; // rho*rAU interpolated (like OF rhorAUf)
-        const float term = rAUf * (corr / dt) * coeff;          // mass flux correction
+        const float rAUf = w * rAUeff[own] + omw * rAUeff[nei];
+        const float term = rAUf * (corr / dt) * coeff;
         out[f] = phiHbyAvol[f] + (rho > 0.0f ? term / rho : 0.0f);
     } else {
         out[f] = phiHbyAvol[f];
@@ -2185,9 +2188,10 @@ void launch_thermo_rho(const GpuGeom& G, const float* p, const float* T, float p
 
 void launch_phi_hbya_comp_ddtcorr(const GpuGeom& G, const float* phiHbyAvol, const float* phiOld,
                                   const float* Uox, const float* Uoy, const float* Uoz,
-                                  const float* rhof, const float* rAUeff, float dt, float* out)
+                                  const float* rhof, const float* rAUeff, float dt, float* out,
+                                  const float* rhoOld)
 {
-    k_phi_hbya_comp_ddtcorr<<<gridFor(G.nFaces), kBlock>>>(G, phiHbyAvol, phiOld, Uox, Uoy, Uoz, rhof, rAUeff, dt, out);
+    k_phi_hbya_comp_ddtcorr<<<gridFor(G.nFaces), kBlock>>>(G, phiHbyAvol, phiOld, Uox, Uoy, Uoz, rhof, rAUeff, dt, out, rhoOld);
 }
 
 

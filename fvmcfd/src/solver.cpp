@@ -2284,7 +2284,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     if (comp_ && !steady_ && !std::getenv("FVMCFD_NO_DDTCORR")) {
         // OpenFOAM phiHbyA includes rhorAUf*fvc::ddtCorr(rho,U,phi) (transient compressible)
         launch_phi_hbya_comp_ddtcorr(G_, phiHbyA_.p, phiOld_.p, Uox_.p, Uoy_.p, Uoz_.p,
-                                     rhof_.p, rAUeff_.p, static_cast<float>(dt_), phiHbyA_.p);
+                                     rhof_.p, rAUeff_.p, static_cast<float>(dt_), phiHbyA_.p, rhoOld_.p);
     }
     if (transonic_) {
         if (!phid_.p) phid_.alloc(nFaces_, true);
