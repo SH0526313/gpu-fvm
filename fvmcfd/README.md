@@ -369,6 +369,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **M 差 2% 排查（2026-12-25）**：把 nozzle_hot 的 `grad(U) cellLimited Gauss linear 1` 去掉（改成 OF 参照的 `default Gauss linear`）后 max M = **1.8466**（比带 cellLimited 的 1.884 更差）；OF `constrainPhid` 只对 fixedFluxPressure patch 清零（我们不适用）。→ 2% 差距未归因到这两处（剩：dev2 项、ddtCorr 细节、boundary vanAlbada 权重、rhoUf）。
 
+
+**能量方程尝试（2026-12-25）**：把可压缩标量（T/k/omega）改成守恒 ddt(rho,φ)+div(phi,φ)、压力功源乘 rho（对齐出焓形式）后：check_transonic 的 nozzle_hot 变 NaN（检查脚本最后一项在 ph=last_p 处炸），其余检查通过；判定该改动破坏高温/跨音速算例稳定，**已回退**（release 树/工作树恢复 952b3ad 状态），记录备查。
+
 ## 3. 命令行
 
 ```
