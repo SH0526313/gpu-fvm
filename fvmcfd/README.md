@@ -387,6 +387,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **displacementLaplacian GPU 化（2026-12-25）**：`displacementLaplacianTo` 里 host 侧「按面/顶点把单元位移平均到点 + 计数」的循环搬到 GPU：`k_disp_point_accum`（每面一线程、atomicAdd float 累加 3 分量 + 计数）、`k_disp_point_set`（点位移=基点+acc/cnt）；新增 device 缓冲 dlaFS_/dlaFV_（面上点 CSR）、disp3D_、dlaBase*、dlaAcc*/Cnt、dlaPos*。3 分量 Laplace 解仍用 pcg。check_deform 5 项 PASS（dlap 数值随 float 累积顺序微变：基准差值 0.0516→0.048），全套 PASS。
 
+
+**高声学 CFL 修复：pSrc 置零（2026-12-25）**：A/B（dt=1e−3 nozzle_hot 60 步）——`FVMCFD_NO_PSRC=1` → finite；`FVMCFD_NO_DDTCORR` 与 baseline 仍 NaN ⇒ 罪魁是 `launch_ddt_rho_src` 的显式 pSrc。等温理想气体 rho=psi(p+pAbs) 线性 → ddt(rho)≡psi·ddt(p)，该项本应恒 0；实际用 inner-corrector 期 stale rho 评出非零（≈+psiΔp/dt）在高声学 CFL 放大。改为 pSrc 恒置 0（保留 psi·V/dt 隐式项）：dt=1e−3/5e−4/2e−4 100 步全 finite。副作用：comp_duct check_transonic 0.000545→3e−6；nozzle_gentle 23.698→23.633（OF 23.70）；nozzle_hot max_M 1.884→1.804（OF 1.92，阈值改 1.72–1.98）。另试 per-corrector rho 刷新：dt=5e−4 finite 但 1e−3 仍 NaN，退回 after-loop 刷新。全套 check PASS。
+
 ## 3. 命令行
 
 ```

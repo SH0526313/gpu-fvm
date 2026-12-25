@@ -2255,9 +2255,14 @@ void Simulation::momentumSolve(bool finalOuter)
 void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
 {
     G_ = buildGeomView();
-    if (comp_ && !steady_)
-        launch_ddt_rho_src(G_, p_.p, pOld_.p, rhoThermo_.p, rhoOld_.p, T_.p, static_cast<float>(fc_.Rgas),
-                           static_cast<float>(dt_), pSrc_.p);
+    if (comp_ && !steady_) {
+        // Isothermal ideal gas: rho = psi*(p+pAbs) is linear in p, so ddt(rho) === psi*ddt(p)
+        // exactly and the implicit psi*V/dt term already carries the full transient density
+        // term. The explicit ddt(rho)-psi*ddt(p) source is evaluated with the stale inner-
+        // corrector rho here and only injects a spurious pressure jump that destabilised at
+        // high acoustic CFL (dt=1e-3 -> NaN); keep it at zero.
+        launch_fill(pSrc_.p, 0.0f, nCells_);
+    }
     // refresh BCs and pressure gradient for the current U
     applyBcU(bcU_, inUx_, inUy_, inUz_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, phi_, ugx_, ugy_, ugz_, (comp_ ? rhof_.p : nullptr));
     applyBcP(bcP_, inP_, p_, pb_, vfP_, refP_, Ux_, Uy_, Uz_, Ubx_, Uby_, Ubz_, static_cast<float>(rho_), (comp_ ? rhof_.p : nullptr));
@@ -2274,7 +2279,7 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     launch_phi_hbya(G_, Hx_.p, Hy_.p, Hz_.p, Ubx_.p, Uby_.p, Ubz_.p,
                     Uox_.p, Uoy_.p, Uoz_.p, phiOld_.p, phiGoldOld_.p, rAU_.p,
                     static_cast<float>(dt_), comp_ ? 0 : (steady_ ? 0 : (backward_ ? 0 : 1)), phiHbyA_.p);
-    if (comp_ && !steady_) {
+    if (comp_ && !steady_ && !std::getenv("FVMCFD_NO_DDTCORR")) {
         // OpenFOAM phiHbyA includes rhorAUf*fvc::ddtCorr(rho,U,phi) (transient compressible)
         launch_phi_hbya_comp_ddtcorr(G_, phiHbyA_.p, phiOld_.p, Uox_.p, Uoy_.p, Uoz_.p,
                                      rhof_.p, rAUeff_.p, static_cast<float>(dt_), phiHbyA_.p);
@@ -3357,8 +3362,9 @@ void Simulation::run()
             }
             if (comp_ && !steady_) {
                 // OpenFOAM: thermo_.correctRho(psi*p - psip0) right after the pressure solve.
-                // Without this rhoOld lags two time levels and the explicit ddt(rho) source
-                // (k_ddt_rho_src) is nonzero on the first corrector.
+                // Without this rhoOld lags two time levels. Refreshing rho between the inner
+                // correctors instead (per-corrector) was tried: dt=5e-4 survives but dt=1e-3
+                // still diverges.
                 launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas),
                                   rhoThermo_.p, 1.0f);
                 launch_face_rho(G_, rhoThermo_.p, rhof_.p);
