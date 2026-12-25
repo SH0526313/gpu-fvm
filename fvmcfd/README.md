@@ -366,6 +366,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **AMR 修正（2026-12-25）**：tet 回退的派发条件改成「只有被标记的单元里有非 hex 才走 tet」——否则多级 box 的 level2 被误判（49920 vs 17152）；改后 check_amr 4 项重新 PASS。
 
+
+**M 差 2% 排查（2026-12-25）**：把 nozzle_hot 的 `grad(U) cellLimited Gauss linear 1` 去掉（改成 OF 参照的 `default Gauss linear`）后 max M = **1.8466**（比带 cellLimited 的 1.884 更差）；OF `constrainPhid` 只对 fixedFluxPressure patch 清零（我们不适用）。→ 2% 差距未归因到这两处（剩：dev2 项、ddtCorr 细节、boundary vanAlbada 权重、rhoUf）。
+
 ## 3. 命令行
 
 ```
