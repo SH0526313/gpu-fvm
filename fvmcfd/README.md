@@ -433,6 +433,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 *comp_ 变形 volSrc 乘 rho（2026-12-25）*：applyDeformedPoints 里对 comp_ 把 ALE 体积源 volSrc（(Vold−Vnew)/dt）乘上 rhoThermo（质量源）；cavity_deform_comp p 从 [−0.58, 5.60] 变 [−2.72, 3.46]（接近不可压的 rho≈3.3 倍），check_deform 7 项 PASS。
 
+
+*AMR 多轮限制与绕法（2026-12-26）*：选择性多轮加密中，上一轮悬挂面切出的粗糙单元会被 `markEff` 跳过、不再继续加密（无 face amalgamation），所以 `amr_drive.py --cycles` 在选择性模式下单元数增长会逐轮变松散（1024→7464→58578 是 steps=5 的数）。想要深度加密请用 `amr_drive.py --uniform`（1024→8192→65536 已验证）或先做多级静态 `refine --levels`。check_amr 第 5 项锁定选择性 2-cycle 的行为（单元数递增）。
+
 ## 3. 命令行
 
 ```
