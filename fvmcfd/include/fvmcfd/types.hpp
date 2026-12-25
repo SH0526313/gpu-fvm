@@ -137,6 +137,7 @@ struct MotionSettings {
     bool inverseDistance = false;
     bool displacementLaplacian = false;   // same input fields as inverseDistance
     std::vector<std::string> idMovingPatches;
+    std::vector<std::string> dlFreePatches;   // displacementLaplacian: zeroGradient (Neumann) patches
     std::vector<double> idTimes;
     std::vector<double> idVals;   // 3 components per time entry
 };

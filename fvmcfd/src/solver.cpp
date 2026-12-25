@@ -1042,20 +1042,23 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
                 if (pid < 0) throw std::runtime_error("displacementLaplacian: moving patch '" + mn + "' not found");
                 moveIds.push_back(pid);
             }
+            std::vector<std::string> freeNames = fc.motion.dlFreePatches;
             for (size_t pi = 0; pi < mm.patches.size(); ++pi) {
                 const auto& P = mm.patches[pi];
                 bool isMove = false;
                 for (int idp : moveIds) if (idp == static_cast<int>(pi)) isMove = true;
+                bool isFree = false;
+                for (const auto& fn : freeNames) if (fn == P.name) isFree = true;
                 const bool isEmpty = (lowerStr(P.type) == "empty");
                 for (int f = P.startFace; f < P.startFace + P.nFaces; ++f) {
                     const int bf = f - nInt_;
-                    dlBcKind_[static_cast<size_t>(bf)] = isMove ? 2 : (isEmpty ? 0 : 1);
+                    dlBcKind_[static_cast<size_t>(bf)] = isMove ? 2 : (isEmpty ? 0 : (isFree ? 3 : 1));
                 }
             }
             dlVf_.assign(static_cast<size_t>(nFaces_ - nInt_), 0.0f);
             dlRef_.assign(static_cast<size_t>(nFaces_ - nInt_), 0.0f);
             for (size_t bf = 0; bf < dlBcKind_.size(); ++bf)
-                dlVf_[bf] = (dlBcKind_[bf] == 0) ? 0.0f : 1.0f;
+                dlVf_[bf] = (dlBcKind_[bf] == 0 || dlBcKind_[bf] == 3) ? 0.0f : 1.0f;   // empty & free -> Neumann
             dlVfD_.up(dlVf_);
             dlRefD_.up(dlRef_);
             dispTmp_.alloc(static_cast<size_t>(nCells_), true);

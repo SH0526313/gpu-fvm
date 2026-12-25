@@ -2078,6 +2078,8 @@ void read_motion_settings(FoamCase& c, const std::string& constant_dir)
             const DictNode* mp = find_exact(n.sub, "movingPatches");
             if (!mp) fail(path, "displacementLaplacian: missing movingPatches");
             c.motion.idMovingPatches = node_word_list(*mp, path);
+            const DictNode* fp = find_exact(n.sub, "freePatches");
+            if (fp) c.motion.dlFreePatches = node_word_list(*fp, path);
             const DictNode* disp = find_exact(n.sub, "displacement");
             if (!disp) fail(path, "displacementLaplacian: missing displacement");
             const auto& tk = disp->toks;

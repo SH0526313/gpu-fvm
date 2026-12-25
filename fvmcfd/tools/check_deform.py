@@ -62,7 +62,25 @@ def main():
         md4 = max(abs(a - b) for a, b in zip(p4, p2))
         good4 = finite4 and md4 > 0.01
         print(("PASS" if good4 else "FAIL"), "dlap_cavity 20 steps: finite=%s max|dp| vs base=%.4g (motion active)" % (finite4, md4))
-        sys.exit(0 if (ok and good3 and good4) else 1)
+
+        # displacementLaplacian with freePatches (Neumann / zeroGradient displacement BC)
+        import shutil
+        fcase = os.path.join(td, "dlap_free")
+        shutil.copytree(os.path.join(root, "cases", "dlap_cavity"), fcase)
+        dmd = os.path.join(fcase, "constant", "dynamicMeshDict")
+        txt = open(dmd).read()
+        txt = txt.replace("displacement table ((0 (0 0 0)) (0.1 (0 0.02 0)));",
+                          "displacement table ((0 (0 0 0)) (0.1 (0 0.02 0)));\n    freePatches ( fixedWalls );")
+        open(dmd, "w").write(txt)
+        d5 = run(exe, fcase, 20, os.path.join(td, "dlapfree"))
+        p5 = last_p(d5)
+        if not p5 or len(p5) != len(p2):
+            print("FAIL dlap_free: field read failed"); sys.exit(1)
+        finite5 = all(math.isfinite(x) for x in p5)
+        md5 = max(abs(a - b) for a, b in zip(p5, p4))
+        good5 = finite5 and md5 > 0.02
+        print(("PASS" if good5 else "FAIL"), "dlap_cavity freePatches (Neumann) 20 steps: finite=%s max|dp| vs dlap fixed=%.4g" % (finite5, md5))
+        sys.exit(0 if (ok and good3 and good4 and good5) else 1)
 
 if __name__ == "__main__":
     main()

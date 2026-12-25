@@ -372,6 +372,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **能量方程尝试（2026-12-25）**：把可压缩标量（T/k/omega）改成守恒 ddt(rho,φ)+div(phi,φ)、压力功源乘 rho（对齐出焓形式）后：check_transonic 的 nozzle_hot 变 NaN（检查脚本最后一项在 ph=last_p 处炸），其余检查通过；判定该改动破坏高温/跨音速算例稳定，**已回退**（release 树/工作树恢复 952b3ad 状态），记录备查。
 
+
+**displacementLaplacian freePatches（2026-12-25）**：`dynamicMeshDict` 的 displacementLaplacian 子字典新增 `freePatches ( ... )`：这些 patch 的位移边界从 fixedValue 0 改为 **zeroGradient（Neumann）**（内部 `dlBcKind_` 新增 kind 3，`dlVf_=0`）。测：`dlap_cavity` 加 `freePatches ( fixedWalls );` 20 步 finite，p maxdiff .55 vs 原 dlap（motion 方案不同）；`check_deform.py` 增该项（现 4 项 PASS），全套 check PASS。
+
 ## 3. 命令行
 
 ```
