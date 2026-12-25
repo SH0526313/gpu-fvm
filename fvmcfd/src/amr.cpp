@@ -400,6 +400,93 @@ void writePolyMeshDir(const std::filesystem::path& dir, const PolyMesh& m)
     }
 }
 
+std::vector<std::vector<int>> buildBoundaryParentMap(const PolyMesh& oldM, const PolyMesh& newM)
+{
+    std::vector<std::vector<int>> out;
+    for (size_t pi = 0; pi < oldM.patches.size() && pi < newM.patches.size(); ++pi) {
+        const auto& OP = oldM.patches[pi];
+        const auto& NP = newM.patches[pi];
+        std::vector<Vec3> oc, nc;
+        oc.reserve(static_cast<size_t>(OP.nFaces));
+        nc.reserve(static_cast<size_t>(NP.nFaces));
+        for (int f = OP.startFace; f < OP.startFace + OP.nFaces; ++f) oc.push_back(faceCentreOf(oldM, f));
+        for (int f = NP.startFace; f < NP.startFace + NP.nFaces; ++f) nc.push_back(faceCentreOf(newM, f));
+        std::vector<int> map(nc.size(), 0);
+        for (size_t i = 0; i < nc.size(); ++i) {
+            double best = 1e300; int bi = 0;
+            for (size_t j = 0; j < oc.size(); ++j) {
+                const double dx = nc[i].x - oc[j].x, dy = nc[i].y - oc[j].y, dz = nc[i].z - oc[j].z;
+                const double d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < best) { best = d2; bi = static_cast<int>(j); }
+            }
+            map[i] = bi;
+        }
+        out.push_back(std::move(map));
+    }
+    return out;
+}
+
+// rewrite the boundaryField text: for each patch block containing a nonuniform list
+// (value nonuniform ...) map the old per-face values to the new boundary faces.
+std::string rewriteBoundaryField(const std::string& tail, const PolyMesh& m,
+                                 const std::vector<std::vector<int>>& bmap)
+{
+    std::string out; out.reserve(tail.size() + 256);
+    size_t pos = 0;
+    for (size_t pi = 0; pi < m.patches.size(); ++pi) {
+        const std::string& name = m.patches[pi].name;
+        const size_t k = tail.find(name, pos);
+        if (k == std::string::npos) break;
+        const size_t lb = tail.find('{', k);
+        if (lb == std::string::npos) break;
+        const size_t rb = tail.find('}', lb);
+        if (rb == std::string::npos) break;
+        out += tail.substr(pos, k - pos);
+        const std::string block = tail.substr(k, rb + 1 - k);
+        const size_t np = block.find("nonuniform");
+        if (np == std::string::npos || pi >= bmap.size()) {
+            out += block;
+            pos = rb + 1;
+            continue;
+        }
+        const size_t lp = block.find('(', np);
+        const size_t rp = block.find(')', lp);
+        if (lp == std::string::npos || rp == std::string::npos) { out += block; pos = rb + 1; continue; }
+        const bool isVec = block.find("List<vector>") != std::string::npos;
+        std::vector<std::string> toks;
+        if (isVec) {
+            size_t q = lp;
+            while (true) {
+                q = block.find('(', q + 1);
+                if (q == std::string::npos || q > rp) break;
+                const size_t qe = block.find(')', q);
+                if (qe == std::string::npos || qe > rp) break;
+                toks.push_back(block.substr(q, qe - q + 1));
+                q = qe;
+            }
+        } else {
+            std::istringstream ss(block.substr(lp + 1, rp - lp - 1));
+            std::string t;
+            while (ss >> t) toks.push_back(t);
+        }
+        const std::vector<int>& map = bmap[pi];
+        // rebuild: patch name + '{' + interior up to "nonuniform" + new list + '}'
+        std::string nb = tail.substr(k, (lb + 1) - k);
+        nb += block.substr(lb + 1 - k, np - (lb + 1 - k));
+        nb += "nonuniform List<" + std::string(isVec ? "vector" : "scalar") + "> " + std::to_string(map.size()) + "\n        (\n";
+        for (size_t ii = 0; ii < map.size(); ++ii) {
+            const int src = (map[ii] >= 0 && map[ii] < static_cast<int>(toks.size())) ? map[ii] : 0;
+            nb += (toks.empty() ? std::string("0") : toks[static_cast<size_t>(src)]) + "\n";
+        }
+        nb += "        );\n    }";
+        out += nb;
+        pos = rb + 1;
+    }
+    out += tail.substr(pos);
+    return out;
+}
+
+
 std::string rewriteField(const std::string& text, const std::vector<int>& parentCell, int nOldCells, int nComp)
 {
     const std::string::size_type ib = text.find("internalField");
@@ -446,17 +533,18 @@ std::string rewriteField(const std::string& text, const std::vector<int>& parent
             o << oldVals[static_cast<size_t>(pc)] << '\n';
     }
     o << ")\n;\n";
-    o << tail;
     return o.str();
 }
 
 void writeRefinedOutput(const std::string& srcCase, const std::string& timeName, const std::string& outCase,
-                        const PolyMesh& mesh, const std::vector<int>& parentCell, int nOldCells)
+                        const PolyMesh& mesh, const std::vector<int>& parentCell, int nOldCells,
+                        const PolyMesh& oldMesh)
 {
     namespace fs = std::filesystem;
     const fs::path src(srcCase), dst(outCase);
     fs::create_directories(dst);
     std::error_code ec;
+    const auto bmap = buildBoundaryParentMap(oldMesh, mesh);
     for (const char* sub : {"system", "constant"}) {
         const fs::path s = src / sub;
         if (!fs::exists(s, ec)) continue;
@@ -475,7 +563,10 @@ void writeRefinedOutput(const std::string& srcCase, const std::string& timeName,
             if (!e.is_regular_file()) continue;
             const std::string txt = readFile(e.path());
             const bool isVec = txt.find("volVectorField") != std::string::npos;
-            const std::string outTxt = rewriteField(txt, parentCell, nOldCells, isVec ? 3 : 1);
+            const auto bb = txt.find("boundaryField");
+            std::string outTxt = rewriteField(txt, parentCell, nOldCells, isVec ? 3 : 1);
+            if (bb != std::string::npos)
+                outTxt += rewriteBoundaryField(txt.substr(bb), mesh, bmap);
             std::ofstream f(td / e.path().filename(), std::ios::binary | std::ios::trunc);
             f << outTxt;
         }
@@ -564,7 +655,7 @@ void writeRefinedCaseSelected(const std::string& srcCase, const std::string& tim
         parentMap = std::move(np);
         cur = std::move(one.mesh);
     }
-    writeRefinedOutput(srcCase, timeName, outCase, cur, parentMap, nOld);
+    writeRefinedOutput(srcCase, timeName, outCase, cur, parentMap, nOld, fc.mesh);
 }
 
 void writeRefinedCase(const std::string& srcCase, const std::string& timeName,

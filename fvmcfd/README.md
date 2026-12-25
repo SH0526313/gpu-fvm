@@ -357,6 +357,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **AMR 第三步：多级选择性加密（2026-12-25）**：`--field` 准则现已支持 `--levels > 1`（每级用 parentMap 回溯原场值判断）；box 多级也验证：cavity 下半 box levels=2 → 17152 单元、solver 5 步能跑（2:1/4:1 悬挂界面由通用顶点集匹配自然处理）；nozzle_gentle `--field U --threshold 0.5 --levels 2` → 81920 单元。`check_amr.py` 现含 3 项（uniform/selective/multi-level）全 PASS。
 
+
+**AMR 边界场重写 + 迭代驱动（2026-12-25）**：支持对 solver 写出的时间目录 refine——`rewriteBoundaryField` 把 `boundaryField` 的 `value nonuniform List<...>` 按**边界子面→父边界面最近质心**（`buildBoundaryParentMap`）重写；否则新面数变多、老列表长度不对，parser 报错。新增 `tools/amr_drive.py`（run → refine 场阈值 → run 迭代驱动）。`check_amr.py` 增第 4 项：从 solver 时间目录 refine（1024→8192 且能跑）✓，4 项全 PASS。**限制**：多 cycle 迭代 refine 会撞「cell is not a hexahedron」——上一轮选择性加密的悬挂面让相邻粗单元成 9 面 polyhedron，hex-8 拆法不能直接拆；要支持需 polyhedron 拆分（下一步）。
+
 ## 3. 命令行
 
 ```

@@ -109,7 +109,32 @@ def main():
             ok_ml = (nml == 17152 and r6.returncode == 0)
         print(("PASS" if ok_ml else "FAIL"),
               "amr multi-level box cavity levels=2: nCells=%d (expect 17152) solver_ran" % nml)
-        sys.exit(0 if (ok_vol and ran and ok_sel and ok_ml) else 1)
+        # refine from a solver-written time directory (nonuniform boundaryField values)
+        fdir = os.path.join(td, "time_0")
+        r7 = subprocess.run([exe, "run", "--case", case, "--steps", "5",
+                             "--out", os.path.join(td, "t0.json"), "--fields-dir", fdir, "--quiet"],
+                            capture_output=True, text=True)
+        ok_tf = False; ntf = 0
+        if r7.returncode == 0:
+            tdirs = [d for d in os.listdir(fdir) if re.match(r"^[0-9.eE+-]+$", d)]
+            if tdirs:
+                tname = sorted(tdirs, key=lambda d: float(d))[-1]
+                tcout = os.path.join(td, "tc")
+                r8 = subprocess.run([exe, "refine", "--case", fdir, "--time", tname,
+                                     "--out-case", tcout], capture_output=True, text=True)
+                if r8.returncode == 0:
+                    own4 = [int(x) for x in read_list(os.path.join(tcout, "constant", "polyMesh", "owner")).split()]
+                    ntf = max(own4) + 1
+                    src_t = os.path.join(tcout, tname); dst_t = os.path.join(tcout, "0")
+                    if os.path.isdir(src_t) and os.path.isdir(dst_t): shutil.rmtree(dst_t)
+                    if os.path.isdir(src_t) and not os.path.isdir(dst_t): os.rename(src_t, dst_t)
+                    r9 = subprocess.run([exe, "run", "--case", tcout, "--steps", "3",
+                                         "--out", os.path.join(td, "tc.json"), "--quiet"],
+                                        capture_output=True, text=True)
+                    ok_tf = (ntf == 8192 and r9.returncode == 0)
+        print(("PASS" if ok_tf else "FAIL"),
+              "amr refine from solver-written time dir (nonuniform BC values): nCells=%d (expect 8192) solver_ran" % ntf)
+        sys.exit(0 if (ok_vol and ran and ok_sel and ok_ml and ok_tf) else 1)
 
 if __name__ == "__main__":
     main()
