@@ -8,12 +8,14 @@ check_deform.py (affine mesh deformation vs baseline),
 check_transonic.py, check_amr.py, check_vof.py, check_turb.py, check_limiters.py,
 check_mesh_tools.py, check_sa.py (SpalartAllmaras RANS smoke),
 check_scalar_limiters.py (TVD limiters on div(phi,k)).
+check_verif.py (analytic solutions: Couette linear profile, Poiseuille parabola,
+Taylor-Green vortex decay).
 
 Usage: python tools/run_all_checks.py [--exe build/fvmcfd.exe]
 """
 import argparse, os, subprocess, sys
 
-SCRIPTS = ["regression.py", "check_rotcyc.py", "check_ami.py", "check_deform.py", "check_transonic.py", "check_amr.py", "check_vof.py", "check_turb.py", "check_limiters.py", "check_mesh_tools.py", "check_sa.py", "check_scalar_limiters.py"]
+SCRIPTS = ["regression.py", "check_rotcyc.py", "check_ami.py", "check_deform.py", "check_transonic.py", "check_amr.py", "check_vof.py", "check_turb.py", "check_limiters.py", "check_mesh_tools.py", "check_sa.py", "check_scalar_limiters.py", "check_verif.py"]
 
 def main():
     ap = argparse.ArgumentParser()
