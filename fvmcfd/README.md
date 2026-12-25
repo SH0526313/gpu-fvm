@@ -396,6 +396,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **comp_ + 网格变形（2026-12-25）**：去掉「可压缩瞬态 + 变形」guard；pressureAssemble 瞬态源在变形时用 volSrc_（ALE 体积变化源，未乘 rho——小幅变形 rho 近常数近似），comp_ 仍用 psi·V/dt 隐式项 + pSrc=0。新 case `cases/cavity_deform_comp`（cavity_deform + thermophysicalProperties R100/Cp1000/pAbs1e5 + 0/T 300）：20 步 finite，p∈[−0.582, 5.6]（与不可压 cavity_deform [−0.83, 1.11] 量纲/rho 不同不可直比）；check_deform 增该项（7 项 PASS），全套 PASS。
 
+
+**剩余项现状（2026-12-25 第15轮）**：① transonic Mach 差：pSrc 修复后 nozzle_hot max_M=1.804 vs OF-12 1.92（差 6%），gentle 23.633 vs 23.70；已排除 grad(U) cellLimited、constrainPhid、边界 limiter(=1 同 OF)、transonic 项等，剩 ddtCorr 近似/dev2/vanAlbada 权重细节等未定。② energy-eq：两次尝试（守恒 ddt(rho,φ)+div(phi,φ)）都让 nozzle_hot 在某个 dt 变 NaN，已回退。③ AMR：静态 uniform/selective/multi-level/边界场重写/迭代驱动(uniform) 均已成（check_amr 4 项）；选择性多 cycle 受「粗单元悬挂面→非流形 polyhedron」阻塞，需 face amalgamation。其余（acoustic-cfl pSrc 修复、disp-laplace GPU、comp-deform）已 done。
+
 ## 3. 命令行
 
 ```
