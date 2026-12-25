@@ -402,6 +402,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **AMR 选择性多 cycle 打通（2026-12-25）**：refineSelected2x 里对「被标记但不是 hex 的单元」（上一轮悬挂面产生的 polyhedron）**跳过加密**（markEff 掩码只留可拆的 hex）；邻居仍按 hanging 规则对它们生成子面。`amr_drive.py --cycles 2 --field p --threshold 0.01` 现在 PASS：cells 1024 → 7254 → 56254（每 cycle run 10 步 + refine）；check_amr 4 项仍 PASS，全套 PASS。代价：悬挂粗单元永远不再被继续加密（除非先做 face amalgamation）。
 
+
+**Mach 差定位实验（2026-12-25）**：把 fvmcfd nozzle_hot(t=0.06) 与 OF-12 逐单元对比：OF Umax 606.73 vs fvmcfd ~570；max|dU| 出现在 x≈2.7–2.8 贴壁单元（OF 547 vs fvmcfd 117），p 范围 OF [−76862, 46184] vs fvmcfd [−94135, 37285]。据此试改 slip 边界的动量处理（对称型：法向分量 Dirichlet 投影值 vf=1）→ Umax 554.5 (M 1.753) 反而更差（改前 1.804）→ 已回退 kernels.hip。剩余嫌疑：整体耗散（ddtCorr 近似/dev2/vanAlbada 权重细节）而非单一边界项。
+
 ## 3. 命令行
 
 ```
