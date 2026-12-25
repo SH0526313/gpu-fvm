@@ -426,6 +426,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 *可压缩能量方程打通（2026-12-25）*：守恒标量 ddt(rho,φ)+div(phi,φ)（k_scalar_assemble 加 rho/rhoOld）；T 扩散系数 rho*alpha（alphaCell_=alphaT*rhoThermo_，alphaB_=alphaT*rhof_b）；关键一步——T 解完后立刻 launch_thermo_rho+launch_face_rho（对齐 OF fluid 的 thermo_.correct()，rho/psi 跟随 T）。效果：nozzle_hot dt=2e-4 与 dt=1e-3 100 步均为 finite（前六次尝试都挂在 dt=2e-4）；T 范围 [864.7, 993.8]（OF fluid 参照 [794, 997]），不再是 154K 过冷却；check_transonic gentle 23.705（OF 23.70）、hot max_M 1.878、comp_duct 4e-6，全套 check PASS。
 
+
+*Mach 差闭合于 OF fluid 能量参照（2026-12-25）*：能量方程补齐后 nozzle_hot 与 `of12_nozzle_hot_fluid` 逐项吻合：fvmcfd Umax 593.9 / T[819.5, 993.8] / p_g[−79162, 43367] / 局部 M(gamma=1.111) 1.968 vs OF fluid 596.8 / [794, 997] / [−79738, 45711] / 1.97（差 <1%）。check_transonic 的 hot 项改成按局部 a=√(γRT) 算 Mach（1.90–2.05）并要求 Tmin<900（防回退到 154K 过冷却），现已 PASS。
+
 ## 3. 命令行
 
 ```

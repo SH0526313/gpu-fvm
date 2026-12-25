@@ -75,12 +75,19 @@ def main():
         k2 = su2.find("internalField"); l2 = su2.find("boundaryField")
         nums2 = re.findall(r"\(([-0-9.eE]+) ([-0-9.eE]+) ([-0-9.eE]+)\)", su2[k2:l2])
         um2 = [(float(t[0]) ** 2 + float(t[1]) ** 2) ** 0.5 for t in nums2]
-        finite2 = all(math.isfinite(x) for x in ph) and all(math.isfinite(x) for x in um2)
-        m2 = max(um2) / 316.2278 if um2 else 0.0
-        goodh = finite2 and 1.72 < m2 < 1.98
+        tfile2 = sorted(glob.glob(os.path.join(hf, "*", "T")))[-1]
+        st2 = open(tfile2).read()
+        j2 = st2.find("internalField"); k2b = st2.find("boundaryField")
+        seg2 = st2[j2:k2b]
+        lp2 = seg2.find("("); rp2 = seg2.rfind(")")
+        tr2 = [float(x) for x in seg2[lp2 + 1:rp2].split()]
+        # local Mach with gamma=1.1111, R=100 (energy-equation fluid reference: OF12 1.97)
+        m2 = max(u / math.sqrt(1.1111 * 100.0 * t) for u, t in zip(um2, tr2)) if um2 else 0.0
+        finite2 = all(math.isfinite(x) for x in ph + tr2) and all(math.isfinite(x) for x in um2)
+        goodh = finite2 and 1.90 < m2 < 2.05 and min(tr2) < 900.0
         print(("PASS" if goodh else "FAIL"),
-              "nozzle_hot 300 steps transonic: finite=%s max_M=%.3f (OF12 vanAlbada 1.92)"
-              % (finite2, m2))
+              "nozzle_hot 300 steps transonic+energy: finite=%s max_M(local,gamma=1.111)=%.3f Tmin=%.1f (OF12 fluid ref 1.97, Tmin 794)"
+              % (finite2, m2, min(tr2)))
         sys.exit(0 if (good and goodn and goodh) else 1)
 
 if __name__ == "__main__":
