@@ -146,7 +146,29 @@ def main():
             cc = [int(x) for x in mm.group(1).split(",")]
             ok_mc = len(cc) == 3 and cc[0] < cc[1] < cc[2]
         print(("PASS" if ok_mc else "FAIL"), "amr multi-cycle selective driver cycles=2 (cells grow) %s" % (mm.group(0) if mm else ""))
-        sys.exit(0 if (ok_vol and ran and ok_sel and ok_ml and ok_tf and ok_mc) else 1)
+        # multi-cycle selective driver, 3 rounds: cells grow and the mesh still checks clean
+        ok_mc3 = False; mm3 = None
+        m3dir = os.path.join(td, "amrdrive3")
+        rmc3 = subprocess.run([sys.executable, os.path.join(root, "tools", "amr_drive.py"), "--exe", exe,
+                               "--case", os.path.join(root, "cases", "cavity_re100"), "--outdir", m3dir,
+                               "--cycles", "3", "--steps", "5", "--field", "p", "--threshold", "0.01"],
+                              capture_output=True, text=True)
+        mm3 = re.search(r"cells=\[([0-9, ]+)\]", rmc3.stdout or "")
+        if rmc3.returncode == 0 and mm3:
+            c3 = [int(x) for x in mm3.group(1).split(",")]
+            rchk = subprocess.run([exe, "checkmesh", "--case", os.path.join(m3dir, "case_3")],
+                                  capture_output=True, text=True)
+            out3 = (rchk.stdout or "") + (rchk.stderr or "")
+            mneg = re.search(r"negative\s+(\d+)", out3)
+            mdup = re.search(r"duplicateFaces\s+(\d+)", out3)
+            ok_mc3 = (len(c3) == 4 and all(c3[i] < c3[i + 1] for i in range(3))
+                      and rchk.returncode == 0
+                      and (mneg is None or int(mneg.group(1)) == 0)
+                      and (mdup is None or int(mdup.group(1)) == 0))
+        print(("PASS" if ok_mc3 else "FAIL"),
+              "amr multi-cycle selective driver cycles=3 checkmesh rc=0 negVol=0 duplicateFaces=0 cells grow %s"
+              % (mm3.group(0) if mm3 else ""))
+        sys.exit(0 if (ok_vol and ran and ok_sel and ok_ml and ok_tf and ok_mc and ok_mc3) else 1)
 
 if __name__ == "__main__":
     main()

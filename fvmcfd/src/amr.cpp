@@ -1,13 +1,15 @@
-﻿// fvmcfd — static 2x refinement of an all-hex polyMesh (host code): uniform and selective
+// fvmcfd — static 2x refinement of an all-hex polyMesh (host code): uniform and selective
 // language: C++17, host-only
 #include "fvmcfd/amr.hpp"
 #include "fvmcfd/foam_io.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -65,6 +67,264 @@ struct FaceRec {
     int patch = -1;
 };
 
+// ---------- logical-hex recognition for polyhedra with hanging sub-faces ----------
+// Mirrors tools/amr_probe.py: a cell whose faces group into 6 coplanar planes
+// (each plane = 1 quad, or 4 coplanar quads from a 2x2 hanging split) is a logical
+// hex. The 8 logical corners and 12 logical edges are existing vertex ids; a refined
+// plane exposes its 4 sub-faces and its existing centre vertex.
+struct LogHex {
+    std::vector<int> corners;                     // 8 distinct existing vertex ids
+    std::vector<std::vector<int>> faceCorners;    // 6 x 4 corner ids
+    std::vector<int> faceOne;                     // single face id, or -1 for a refined plane
+    std::vector<char> faceRefined;                // plane holds 4 sub-faces
+    std::vector<std::vector<int>> faceSub;        // sub-face ids of a refined plane
+    std::vector<int> faceCentre;                  // existing centre vertex of a refined plane
+    std::vector<std::pair<int,int>> edges;        // 12 logical edges (a < b)
+    std::vector<int> edgeMid;                     // existing midpoint id, or -1
+};
+
+using QKey = std::array<long long, 3>;
+
+QKey quantKey(const Vec3& p, double tol)
+{
+    const double q = 1.0 / tol;
+    return QKey{static_cast<long long>(std::llround(p.x * q)),
+                static_cast<long long>(std::llround(p.y * q)),
+                static_cast<long long>(std::llround(p.z * q))};
+}
+
+double polygonArea(const std::vector<Vec3>& pts, const std::vector<int>& vs)
+{
+    if (vs.size() < 3) return 0.0;
+    Vec3 s{0, 0, 0};
+    const Vec3& p0 = pts[static_cast<size_t>(vs[0])];
+    for (size_t k = 1; k + 1 < vs.size(); ++k)
+        s = s + cross(pts[static_cast<size_t>(vs[k])] - p0, pts[static_cast<size_t>(vs[k + 1])] - p0);
+    return 0.5 * mag(s);
+}
+
+std::vector<int> orderCyclic(const std::vector<int>& vs, const std::vector<Vec3>& pts, const Vec3& n)
+{
+    if (vs.size() < 3) return vs;
+    Vec3 c{0, 0, 0};
+    for (int v : vs) c = c + pts[static_cast<size_t>(v)];
+    c = c * (1.0 / static_cast<double>(vs.size()));
+    const Vec3 a = (std::fabs(n.x) < 0.9) ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+    Vec3 u = cross(n, a);
+    u = u * (1.0 / mag(u));
+    const Vec3 w = cross(n, u);
+    std::vector<std::pair<double,int>> ang;
+    ang.reserve(vs.size());
+    for (int v : vs) {
+        const Vec3 r = pts[static_cast<size_t>(v)] - c;
+        ang.push_back({std::atan2(dot(r, w), dot(r, u)), v});
+    }
+    std::sort(ang.begin(), ang.end());
+    std::vector<int> out;
+    out.reserve(ang.size());
+    for (const auto& kv : ang) out.push_back(kv.second);
+    return out;
+}
+
+bool classifyLogicalHex(const PolyMesh& m, const std::vector<int>& cf, double tol, double diag, LogHex& out)
+{
+    const double scale = std::max(1.0, diag);
+    struct Group { Vec3 n; double d; std::vector<int> faces; };
+    std::vector<Group> groups;
+    for (int f : cf) {
+        const int s = m.faceStart[f], e = m.faceStart[f + 1];
+        if (e - s != 4) return false;
+        Vec3 nv{0, 0, 0};
+        for (int j = s; j < e; ++j) {
+            const Vec3& a = m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])];
+            const Vec3& b = m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j + 1 == e ? s : j + 1)])];
+            nv.x += (a.y - b.y) * (a.z + b.z);
+            nv.y += (a.z - b.z) * (a.x + b.x);
+            nv.z += (a.x - b.x) * (a.y + b.y);
+        }
+        const double len = mag(nv);
+        if (len < 1e-12) return false;
+        Vec3 n = nv * (1.0 / len);
+        const int ax = (std::fabs(n.x) >= std::fabs(n.y) && std::fabs(n.x) >= std::fabs(n.z)) ? 0
+                     : (std::fabs(n.y) >= std::fabs(n.z) ? 1 : 2);
+        if ((ax == 0 ? n.x : ax == 1 ? n.y : n.z) < 0.0) n = n * -1.0;
+        Vec3 c{0, 0, 0};
+        for (int j = s; j < e; ++j) c = c + m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])];
+        c = c * (1.0 / static_cast<double>(e - s));
+        const double d = dot(n, c);
+        bool placed = false;
+        for (auto& g : groups) {
+            if (std::fabs(dot(n, g.n)) > 1.0 - 1e-8 && std::fabs(d - g.d) <= tol * scale) {
+                g.faces.push_back(f);
+                placed = true;
+                break;
+            }
+        }
+        if (!placed) groups.push_back(Group{n, d, {f}});
+    }
+    if (groups.size() != 6) return false;
+
+    struct GroupInfo {
+        std::vector<int> corners;
+        std::vector<std::pair<int,int>> edges;
+        std::vector<int> edgeMid;
+        int singleFace = -1;
+        std::vector<int> subFaces;
+        int centre = -1;
+        bool refined = false;
+    };
+    std::vector<GroupInfo> gi(6);
+    for (size_t k = 0; k < 6; ++k) {
+        const auto& g = groups[k];
+        GroupInfo& info = gi[k];
+        for (int f : g.faces) {
+            const int s = m.faceStart[f], e = m.faceStart[f + 1];
+            if (e - s != 4) return false;
+            for (int j = s; j < e; ++j)
+                if (std::fabs(dot(g.n, m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])]) - g.d) >
+                    10.0 * tol * scale)
+                    return false;
+        }
+        const size_t mf = g.faces.size();
+        if (mf == 1) {
+            info.singleFace = g.faces[0];
+            for (int j = m.faceStart[info.singleFace]; j < m.faceStart[info.singleFace + 1]; ++j)
+                info.corners.push_back(m.faceVerts[static_cast<size_t>(j)]);
+            for (size_t j = 0; j < info.corners.size(); ++j) {
+                const int a = info.corners[j], b = info.corners[(j + 1) % info.corners.size()];
+                info.edges.push_back({std::min(a, b), std::max(a, b)});
+                info.edgeMid.push_back(-1);
+            }
+        } else if (mf == 4) {
+            info.refined = true;
+            info.subFaces = g.faces;
+            std::map<QKey, int> cnt, idOf;
+            for (int f : g.faces)
+                for (int j = m.faceStart[f]; j < m.faceStart[f + 1]; ++j) {
+                    const int v = m.faceVerts[static_cast<size_t>(j)];
+                    const QKey key = quantKey(m.points[static_cast<size_t>(v)], tol);
+                    ++cnt[key];
+                    if (!idOf.count(key)) idOf[key] = v;
+                }
+            std::vector<QKey> cornerKeys, midKeys, centreKeys;
+            for (const auto& kv : cnt) {
+                if (kv.second == 1) cornerKeys.push_back(kv.first);
+                else if (kv.second == 2) midKeys.push_back(kv.first);
+                else if (kv.second == 4) centreKeys.push_back(kv.first);
+                else return false;
+            }
+            if (cornerKeys.size() != 4 || midKeys.size() != 4 || centreKeys.size() != 1) return false;
+            for (const QKey& ck : cornerKeys) info.corners.push_back(idOf[ck]);
+            info.centre = idOf[centreKeys[0]];
+            Vec3 cmean{0, 0, 0};
+            for (const QKey& ck : cornerKeys) cmean = cmean + m.points[static_cast<size_t>(idOf[ck])];
+            cmean = cmean * 0.25;
+            if (mag(m.points[static_cast<size_t>(info.centre)] - cmean) > 10.0 * tol * scale) return false;
+            double asub = 0.0;
+            for (int f : g.faces) {
+                std::vector<int> vs;
+                for (int j = m.faceStart[f]; j < m.faceStart[f + 1]; ++j)
+                    vs.push_back(m.faceVerts[static_cast<size_t>(j)]);
+                asub += polygonArea(m.points, vs);
+            }
+            const double alog = polygonArea(m.points, orderCyclic(info.corners, m.points, g.n));
+            if (std::fabs(asub - alog) > 1e-4 * std::max(1e-12, alog)) return false;
+            // logical edges through the mult-2 edge midpoints (corner - mid - corner)
+            std::map<QKey, std::set<QKey>> midCorners;
+            const std::set<QKey> cks(cornerKeys.begin(), cornerKeys.end());
+            for (int f : g.faces) {
+                const int s = m.faceStart[f], e = m.faceStart[f + 1];
+                for (int j = s; j < e; ++j) {
+                    const int a = m.faceVerts[static_cast<size_t>(j)];
+                    const int b = m.faceVerts[static_cast<size_t>(j + 1 == e ? s : j + 1)];
+                    const QKey ka = quantKey(m.points[static_cast<size_t>(a)], tol);
+                    const QKey kb = quantKey(m.points[static_cast<size_t>(b)], tol);
+                    const bool ca = cks.count(ka) != 0, cb = cks.count(kb) != 0;
+                    if (ca && !cb) midCorners[kb].insert(ka);
+                    else if (cb && !ca) midCorners[ka].insert(kb);
+                }
+            }
+            if (midCorners.size() != 4) return false;
+            for (const auto& kv : midCorners) {
+                if (kv.second.size() != 2) return false;
+                const QKey x = *kv.second.begin();
+                const QKey y = *std::next(kv.second.begin());
+                const int a = idOf[x], b = idOf[y];
+                info.edges.push_back({std::min(a, b), std::max(a, b)});
+                info.edgeMid.push_back(idOf[kv.first]);
+            }
+            // each sub-face of a refined plane touches exactly one logical corner
+            for (int f : g.faces) {
+                int nc = 0;
+                for (int j = m.faceStart[f]; j < m.faceStart[f + 1]; ++j)
+                    if (cks.count(quantKey(m.points[static_cast<size_t>(m.faceVerts[static_cast<size_t>(j)])], tol)))
+                        ++nc;
+                if (nc != 1) return false;
+            }
+        } else {
+            return false;
+        }
+    }
+
+    std::vector<int> cv;
+    for (const auto& info : gi)
+        for (int v : info.corners) cv.push_back(v);
+    std::sort(cv.begin(), cv.end());
+    cv.erase(std::unique(cv.begin(), cv.end()), cv.end());
+    if (cv.size() != 8) return false;
+
+    std::map<std::pair<int,int>, int> einc;
+    std::map<std::pair<int,int>, int> emid;
+    for (const auto& info : gi)
+        for (size_t j = 0; j < info.edges.size(); ++j) {
+            const auto e = info.edges[j];
+            ++einc[e];
+            if (info.edgeMid[j] >= 0) {
+                auto it = emid.find(e);
+                if (it != emid.end() && it->second != info.edgeMid[j]) return false;
+                emid[e] = info.edgeMid[j];
+            }
+        }
+    if (einc.size() != 12) return false;
+    for (const auto& kv : einc) if (kv.second != 2) return false;
+    for (int v : cv) {
+        int nf = 0, ne = 0;
+        for (const auto& info : gi)
+            if (std::find(info.corners.begin(), info.corners.end(), v) != info.corners.end()) ++nf;
+        for (const auto& kv : einc)
+            if (kv.first.first == v || kv.first.second == v) ++ne;
+        if (nf != 3 || ne != 3) return false;
+    }
+    for (const auto& info : gi) {
+        std::vector<int> u = info.corners;
+        std::sort(u.begin(), u.end());
+        u.erase(std::unique(u.begin(), u.end()), u.end());
+        if (u.size() != 4) return false;
+    }
+
+    out.corners = cv;
+    out.faceCorners.clear();
+    out.faceOne.clear();
+    out.faceRefined.clear();
+    out.faceSub.clear();
+    out.faceCentre.clear();
+    for (const auto& info : gi) {
+        out.faceCorners.push_back(info.corners);
+        out.faceOne.push_back(info.singleFace);
+        out.faceRefined.push_back(info.refined ? 1 : 0);
+        out.faceSub.push_back(info.subFaces);
+        out.faceCentre.push_back(info.centre);
+    }
+    out.edges.clear();
+    out.edgeMid.clear();
+    for (const auto& kv : einc) {
+        out.edges.push_back(kv.first);
+        auto it = emid.find(kv.first);
+        out.edgeMid.push_back(it != emid.end() ? it->second : -1);
+    }
+    return true;
+}
+
 }  // namespace
 
 RefinedMesh refineSelectedTet(const PolyMesh& m, const std::vector<char>& mark);
@@ -74,34 +334,44 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
     if (!m.faceShift.empty() || !m.faceRotAngle.empty() || !m.amiRowPtr.empty())
         throw std::runtime_error("refine: cyclic/AMI/rotated-face meshes are not supported");
     const int nC = m.nCells;
-
-    // Only hexahedral cells can be split by the 8-corner scheme. A cell that became a
-    // polyhedron because earlier selective refinement added hanging sub-faces is left
-    // unrefined (its neighbours still build hanging faces against it).
-    std::vector<char> markEff(static_cast<size_t>(m.nCells), 0);   // replaced below
-
     if (nC <= 0) throw std::runtime_error("refine: empty mesh");
     if (static_cast<int>(mark.size()) != nC) throw std::runtime_error("refine: mark size mismatch");
-    {
-        std::vector<std::vector<int>> cf2(static_cast<size_t>(m.nCells));
-        for (int f = 0; f < m.nFaces; ++f) {
-            cf2[static_cast<size_t>(m.owner[f])].push_back(f);
-            if (f < m.nInternalFaces) cf2[static_cast<size_t>(m.neighbour[f])].push_back(f);
+
+    double diag = 0.0;
+    if (!m.points.empty()) {
+        Vec3 lo = m.points[0], hi = m.points[0];
+        for (const auto& p : m.points) {
+            lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y); lo.z = std::min(lo.z, p.z);
+            hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y); hi.z = std::max(hi.z, p.z);
         }
-        for (int c = 0; c < m.nCells; ++c) {
-            if (!mark[static_cast<size_t>(c)]) continue;
-            const auto& cfv = cf2[static_cast<size_t>(c)];
-            bool hex = (cfv.size() == 6);
-            if (hex) for (int f : cfv) if (m.faceStart[f + 1] - m.faceStart[f] != 4) { hex = false; break; }
-            markEff[static_cast<size_t>(c)] = hex ? 1 : 0;
-        }
+        diag = mag(hi - lo);
     }
+    const double tol = 1e-6 * std::max(1.0, diag);
 
     std::vector<std::vector<int>> cellFaces(static_cast<size_t>(nC));
     for (int f = 0; f < m.nFaces; ++f) {
         cellFaces[static_cast<size_t>(m.owner[f])].push_back(f);
         if (f < m.nInternalFaces) cellFaces[static_cast<size_t>(m.neighbour[f])].push_back(f);
     }
+
+    // Hexahedral cells are split by the plain 8-corner scheme. A polyhedron created by
+    // earlier hanging-face refinements is split by the same scheme once its coplanar
+    // sub-faces group into 6 logical quads (logical hex, 8 existing corner vertices).
+    std::vector<char> markEff(static_cast<size_t>(nC), 0);
+    std::vector<LogHex> lhex(static_cast<size_t>(nC));
+    for (int c = 0; c < nC; ++c) {
+        if (!mark[static_cast<size_t>(c)]) continue;
+        const auto& cfv = cellFaces[static_cast<size_t>(c)];
+        bool hex = (cfv.size() == 6);
+        if (hex) for (int f : cfv) if (m.faceStart[f + 1] - m.faceStart[f] != 4) { hex = false; break; }
+        if (hex) { markEff[static_cast<size_t>(c)] = 1; continue; }
+        LogHex lh;
+        if (classifyLogicalHex(m, cfv, tol, diag, lh)) {
+            markEff[static_cast<size_t>(c)] = 1;
+            lhex[static_cast<size_t>(c)] = std::move(lh);
+        }
+    }
+
     std::vector<int> facePatch(static_cast<size_t>(m.nFaces), -1);
     for (size_t pi = 0; pi < m.patches.size(); ++pi) {
         const auto& P = m.patches[pi];
@@ -132,6 +402,15 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
         edgeMid[k] = id;
         return id;
     };
+    // existing logical edge midpoints of recognized polyhedra are reused, never re-created
+    for (int c = 0; c < nC; ++c) {
+        if (!markEff[static_cast<size_t>(c)] || lhex[static_cast<size_t>(c)].faceCorners.size() != 6) continue;
+        const LogHex& lh = lhex[static_cast<size_t>(c)];
+        for (size_t e = 0; e < lh.edges.size(); ++e)
+            if (lh.edgeMid[e] >= 0)
+                edgeMid.emplace(ekey(lh.edges[e].first, lh.edges[e].second), lh.edgeMid[e]);
+    }
+
     std::vector<int> faceCentreId(static_cast<size_t>(m.nFaces), -1);
     auto getFaceCentre = [&](int f) -> int {
         if (faceCentreId[static_cast<size_t>(f)] >= 0) return faceCentreId[static_cast<size_t>(f)];
@@ -196,25 +475,54 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
             continue;
         }
         // ---------- refined cell ----------
-        if (cf.size() != 6) throw std::runtime_error("refine: cell is not a hexahedron");
+        const bool logical = lhex[static_cast<size_t>(c)].faceCorners.size() == 6;
         std::vector<int> cv;
-        std::set<std::uint64_t> cellEdges;
+        std::vector<std::pair<int, int>> cellEdges;
+        std::vector<int> edgeMidId;
         std::vector<std::vector<int>> faceVerts(6);
-        for (size_t k = 0; k < cf.size(); ++k) {
-            const int f = cf[k];
-            for (int j = m.faceStart[f]; j < m.faceStart[f + 1]; ++j)
-                faceVerts[k].push_back(m.faceVerts[j]);
-            if (faceVerts[k].size() != 4) throw std::runtime_error("refine: cell face is not a quad");
-            for (int j = 0; j < 4; ++j) {
-                const int a = faceVerts[k][j], b = faceVerts[k][(j + 1) % 4];
-                cellEdges.insert(ekey(a, b));
-                cv.push_back(a);
+        std::vector<int> faceOne(6, -1);
+        std::vector<char> faceRefined(6, 0);
+        std::vector<int> faceCentreFix(6, -1);
+        std::vector<std::vector<int>> faceSubs(6);
+        if (logical) {
+            const LogHex& lh = lhex[static_cast<size_t>(c)];
+            cv = lh.corners;
+            cellEdges = lh.edges;
+            edgeMidId = lh.edgeMid;
+            faceVerts = lh.faceCorners;
+            faceOne = lh.faceOne;
+            faceRefined = lh.faceRefined;
+            faceCentreFix = lh.faceCentre;
+            faceSubs = lh.faceSub;
+        } else {
+            if (cf.size() != 6) throw std::runtime_error("refine: cell is not a hexahedron");
+            std::set<std::uint64_t> cellEdgeSet;
+            for (size_t k = 0; k < cf.size(); ++k) {
+                const int f = cf[k];
+                for (int j = m.faceStart[f]; j < m.faceStart[f + 1]; ++j)
+                    faceVerts[k].push_back(m.faceVerts[j]);
+                if (faceVerts[k].size() != 4) throw std::runtime_error("refine: cell face is not a quad");
+                for (int j = 0; j < 4; ++j)
+                    cellEdgeSet.insert(ekey(faceVerts[k][j], faceVerts[k][(j + 1) % 4]));
+                faceOne[k] = f;
+            }
+            for (int f : cf)
+                for (int j = m.faceStart[f]; j < m.faceStart[f + 1]; ++j) cv.push_back(m.faceVerts[j]);
+            std::sort(cv.begin(), cv.end());
+            cv.erase(std::unique(cv.begin(), cv.end()), cv.end());
+            if (cv.size() != 8) throw std::runtime_error("refine: cell does not have 8 vertices");
+            if (cellEdgeSet.size() != 12) throw std::runtime_error("refine: cell does not have 12 edges");
+            for (std::uint64_t ek : cellEdgeSet) {
+                const int a = static_cast<int>(ek >> 32);
+                const int b = static_cast<int>(ek & 0xffffffffu);
+                cellEdges.push_back({a, b});
+                edgeMidId.push_back(getEdgeMid(a, b));
             }
         }
-        std::sort(cv.begin(), cv.end());
-        cv.erase(std::unique(cv.begin(), cv.end()), cv.end());
         if (cv.size() != 8) throw std::runtime_error("refine: cell does not have 8 vertices");
         if (cellEdges.size() != 12) throw std::runtime_error("refine: cell does not have 12 edges");
+        for (size_t e = 0; e < cellEdges.size(); ++e)
+            if (edgeMidId[e] < 0) edgeMidId[e] = getEdgeMid(cellEdges[e].first, cellEdges[e].second);
 
         Vec3 cc{0, 0, 0};
         for (int v : cv) { cc.x += m.points[v].x; cc.y += m.points[v].y; cc.z += m.points[v].z; }
@@ -229,23 +537,24 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
             parentCell[static_cast<size_t>(child)] = c;
 
             std::vector<std::pair<int, int>> incEdges;
-            for (std::uint64_t ek : cellEdges) {
-                const int a = static_cast<int>(ek >> 32);
-                const int b = static_cast<int>(ek & 0xffffffffu);
-                if (a == v) incEdges.push_back({b, getEdgeMid(a, b)});
-                else if (b == v) incEdges.push_back({a, getEdgeMid(a, b)});
+            for (size_t e = 0; e < cellEdges.size(); ++e) {
+                if (cellEdges[e].first == v) incEdges.push_back({cellEdges[e].second, edgeMidId[e]});
+                else if (cellEdges[e].second == v) incEdges.push_back({cellEdges[e].first, edgeMidId[e]});
             }
             if (incEdges.size() != 3) throw std::runtime_error("refine: bad corner edges");
             std::vector<int> incFaces;
-            for (size_t k = 0; k < cf.size(); ++k)
+            for (int k = 0; k < 6; ++k)
                 if (std::find(faceVerts[k].begin(), faceVerts[k].end(), v) != faceVerts[k].end())
-                    incFaces.push_back(static_cast<int>(k));
+                    incFaces.push_back(k);
             if (incFaces.size() != 3) throw std::runtime_error("refine: bad corner faces");
 
             int mid[3] = {incEdges[0].second, incEdges[1].second, incEdges[2].second};
             int other[3] = {incEdges[0].first, incEdges[1].first, incEdges[2].first};
             int fcId[3];
-            for (int i = 0; i < 3; ++i) fcId[i] = getFaceCentre(cf[static_cast<size_t>(incFaces[i])]);
+            for (int i = 0; i < 3; ++i) {
+                const int k = incFaces[i];
+                fcId[i] = faceRefined[k] ? faceCentreFix[k] : getFaceCentre(faceOne[k]);
+            }
             Vec3 cen = pts[static_cast<size_t>(v)];
             for (int i = 0; i < 3; ++i) {
                 const Vec3& a = pts[static_cast<size_t>(mid[i])];
@@ -275,18 +584,54 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
                     }
                 }
                 if (eA < 0 || eB < 0) throw std::runtime_error("refine: face/edge pairing failed");
-                const int f = cf[k];
-                if (f < m.nInternalFaces) {
-                    const int own = m.owner[f], nei = m.neighbour[f];
+                if (!faceRefined[k]) {
+                    const int f = faceOne[k];
+                    if (f < m.nInternalFaces) {
+                        const int own = m.owner[f], nei = m.neighbour[f];
+                        const int otherCell = (own == c) ? nei : own;
+                        if (markEff[static_cast<size_t>(otherCell)]) {
+                            addOriented({v, mid[eA], fcId[fi], mid[eB]}, -1, -1);   // matched with sibling side
+                        } else {
+                            // hanging interface: the refined child's quad has the unrefined cell as neighbour
+                            addOriented({v, mid[eA], fcId[fi], mid[eB]}, -1,
+                                        childStart[static_cast<size_t>(otherCell)]);
+                        }
+                    } else {
+                        addOriented({v, mid[eA], fcId[fi], mid[eB]}, facePatch[static_cast<size_t>(f)], -1);
+                    }
+                    continue;
+                }
+                // Refined (hanging) logical plane: this child sits on exactly one existing
+                // sub-face. Reuse it; split it 4-way only when the other side is refined too.
+                int g = -1;
+                for (int sf : faceSubs[k]) {
+                    for (int j = m.faceStart[sf]; j < m.faceStart[sf + 1]; ++j)
+                        if (m.faceVerts[j] == v) { g = sf; break; }
+                    if (g >= 0) break;
+                }
+                if (g < 0) throw std::runtime_error("refine: hanging sub-face not found for corner");
+                if (g < m.nInternalFaces) {
+                    const int own = m.owner[g], nei = m.neighbour[g];
                     const int otherCell = (own == c) ? nei : own;
                     if (markEff[static_cast<size_t>(otherCell)]) {
-                        addOriented({v, mid[eA], fcId[fi], mid[eB]}, -1, -1);   // matched with sibling side
+                        const int gs = m.faceStart[g], ge = m.faceStart[g + 1];
+                        if (ge - gs != 4) throw std::runtime_error("refine: hanging sub-face is not a quad");
+                        int rv[4];
+                        for (int j = 0; j < 4; ++j) rv[j] = m.faceVerts[static_cast<size_t>(gs + j)];
+                        const int gfc = getFaceCentre(g);
+                        for (int j = 0; j < 4; ++j) {
+                            const int a = rv[j], b = rv[(j + 1) % 4], d = rv[(j + 3) % 4];
+                            addOriented({a, getEdgeMid(a, b), gfc, getEdgeMid(a, d)}, -1, -1);
+                        }
                     } else {
-                        // hanging interface: the refined child's quad has the unrefined cell as neighbour
-                        addOriented({v, mid[eA], fcId[fi], mid[eB]}, -1, childStart[static_cast<size_t>(otherCell)]);
+                        std::vector<int> vs;
+                        for (int j = m.faceStart[g]; j < m.faceStart[g + 1]; ++j) vs.push_back(m.faceVerts[j]);
+                        addOriented(std::move(vs), -1, childStart[static_cast<size_t>(otherCell)]);
                     }
                 } else {
-                    addOriented({v, mid[eA], fcId[fi], mid[eB]}, facePatch[static_cast<size_t>(f)], -1);
+                    std::vector<int> vs;
+                    for (int j = m.faceStart[g]; j < m.faceStart[g + 1]; ++j) vs.push_back(m.faceVerts[j]);
+                    addOriented(std::move(vs), facePatch[static_cast<size_t>(g)], -1);
                 }
             }
             for (int ei = 0; ei < 3; ++ei) {
