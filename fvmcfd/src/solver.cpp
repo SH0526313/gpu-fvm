@@ -550,6 +550,8 @@ private:
     std::vector<int> dlBfTab_;            // per boundary face: per-patch displacement table index (-1 = shared)
     std::vector<float> dlVf_, dlRef_;
     DBuf<float> dlVfD_, dlRefD_, dispTmp_;
+    DBuf<int> dlaFS_, dlaFV_;
+    DBuf<float> disp3D_, dlaBaseX_, dlaBaseY_, dlaBaseZ_, dlaAccX_, dlaAccY_, dlaAccZ_, dlaCnt_, dlaPosX_, dlaPosY_, dlaPosZ_;
     std::vector<double> dlsDisp_;         // 3*nCells cell displacement (host)
     bool inverseDistanceMotion_ = false;
     std::vector<int> idMovingPatchIds_;
@@ -1074,6 +1076,28 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
             dlRefD_.up(dlRef_);
             dispTmp_.alloc(static_cast<size_t>(nCells_), true);
             dlsDisp_.assign(static_cast<size_t>(3 * nCells_), 0.0);
+            disp3D_.alloc(static_cast<size_t>(3 * nCells_), true);
+            {
+                std::vector<int> fs(static_cast<size_t>(nFaces_) + 1, 0), fv;
+                for (int f = 0; f < nFaces_; ++f) {
+                    for (int j = mm.faceStart[static_cast<size_t>(f)]; j < mm.faceStart[static_cast<size_t>(f) + 1]; ++j)
+                        fv.push_back(mm.faceVerts[static_cast<size_t>(j)]);
+                    fs[static_cast<size_t>(f + 1)] = static_cast<int>(fv.size());
+                }
+                dlaFS_.up(fs);
+                dlaFV_.up(fv);
+                const size_t npts = deformBasePoints_.size();
+                std::vector<float> bx(npts), by(npts), bz(npts);
+                for (size_t i = 0; i < npts; ++i) {
+                    bx[i] = static_cast<float>(deformBasePoints_[i].x);
+                    by[i] = static_cast<float>(deformBasePoints_[i].y);
+                    bz[i] = static_cast<float>(deformBasePoints_[i].z);
+                }
+                dlaBaseX_.up(bx); dlaBaseY_.up(by); dlaBaseZ_.up(bz);
+                dlaAccX_.alloc(npts, true); dlaAccY_.alloc(npts, true); dlaAccZ_.alloc(npts, true);
+                dlaCnt_.alloc(npts, true);
+                dlaPosX_.alloc(npts, true); dlaPosY_.alloc(npts, true); dlaPosZ_.alloc(npts, true);
+            }
         }
         if (deformMotion_) { deformMesh_ = fc.mesh; deformBasePoints_ = fc.mesh.points; }
         if (inverseDistanceMotion_) {
@@ -1670,6 +1694,29 @@ void Simulation::displacementLaplacianTo(double t)
         std::vector<float> hc(static_cast<size_t>(nCells_));
         dispTmp_.dl(hc.data());
         for (int c = 0; c < nCells_; ++c) dlsDisp_[static_cast<size_t>(comp * nCells_ + c)] = hc[static_cast<size_t>(c)];
+        unsigned char* dptr = reinterpret_cast<unsigned char*>(disp3D_.p) + static_cast<size_t>(comp * nCells_) * sizeof(float);
+        std::vector<float> h3(static_cast<size_t>(nCells_));
+        for (int c = 0; c < nCells_; ++c) h3[static_cast<size_t>(c)] = static_cast<float>(dlsDisp_[static_cast<size_t>(comp * nCells_ + c)]);
+        hipCheck(hipMemcpy(dptr, h3.data(), h3.size() * sizeof(float), hipMemcpyHostToDevice), "disp3D");
+    }
+    // GPU: accumulate cell displacement to points (owner/neighbour average) and scatter back
+    {
+        const size_t npts = deformBasePoints_.size();
+        launch_fill(dlaAccX_.p, 0.0f, static_cast<long long>(npts));
+        launch_fill(dlaAccY_.p, 0.0f, static_cast<long long>(npts));
+        launch_fill(dlaAccZ_.p, 0.0f, static_cast<long long>(npts));
+        launch_fill(dlaCnt_.p, 0.0f, static_cast<long long>(npts));
+        launch_disp_point_accum(G_, dlaFS_.p, dlaFV_.p, disp3D_.p, disp3D_.p + nCells_, disp3D_.p + 2 * nCells_,
+                                dlaAccX_.p, dlaAccY_.p, dlaAccZ_.p, dlaCnt_.p);
+        launch_disp_point_set(static_cast<int>(npts), dlaBaseX_.p, dlaBaseY_.p, dlaBaseZ_.p,
+                              dlaAccX_.p, dlaAccY_.p, dlaAccZ_.p, dlaCnt_.p,
+                              dlaPosX_.p, dlaPosY_.p, dlaPosZ_.p);
+        std::vector<float> hx(npts), hy(npts), hz(npts);
+        dlaPosX_.dl(hx.data()); dlaPosY_.dl(hy.data()); dlaPosZ_.dl(hz.data());
+        for (size_t i = 0; i < npts; ++i)
+            deformMesh_.points[i] = Vec3{static_cast<double>(hx[i]), static_cast<double>(hy[i]), static_cast<double>(hz[i])};
+        applyDeformedPoints();
+        return;
     }
     // interpolate cell displacement to points: average of adjacent cells (owner/neighbour)
     const PolyMesh& mm = deformMesh_;

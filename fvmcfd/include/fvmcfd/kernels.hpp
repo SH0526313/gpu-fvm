@@ -279,4 +279,11 @@ void launch_fill(float* dst, float v, long long n);
 void launch_copy(const float* src, float* dst, long long n);
 void launch_negate_copy(const float* src, float* dst, long long n);
 
+
+void launch_disp_point_accum(const GpuGeom& G, const int* fStart, const int* fVerts,
+                             const float* dX, const float* dY, const float* dZ,
+                             float* accX, float* accY, float* accZ, float* cnt);
+void launch_disp_point_set(int nPts, const float* bx, const float* by, const float* bz,
+                           const float* accX, const float* accY, const float* accZ,
+                           const float* cnt, float* px, float* py, float* pz);
 }  // namespace fvmcfd

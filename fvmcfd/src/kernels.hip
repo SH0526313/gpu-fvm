@@ -2190,4 +2190,48 @@ void launch_phi_hbya_comp_ddtcorr(const GpuGeom& G, const float* phiHbyAvol, con
     k_phi_hbya_comp_ddtcorr<<<gridFor(G.nFaces), kBlock>>>(G, phiHbyAvol, phiOld, Uox, Uoy, Uoz, rhof, rAUeff, dt, out);
 }
 
+
+__global__ void k_disp_point_accum(GpuGeom G, const int* fStart, const int* fVerts,
+                                   const float* dX, const float* dY, const float* dZ,
+                                   float* accX, float* accY, float* accZ, float* cnt)
+{
+    const long long f = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (f >= G.nFaces) return;
+    const int o = G.owner[f];
+    const int nb = (f < G.nIntFaces) ? G.neighbour[f] : -1;
+    for (int j = fStart[f]; j < fStart[f + 1]; ++j) {
+        const int v = fVerts[j];
+        float vx = dX[o], vy = dY[o], vz = dZ[o];
+        if (nb >= 0) { vx = 0.5f * (vx + dX[nb]); vy = 0.5f * (vy + dY[nb]); vz = 0.5f * (vz + dZ[nb]); }
+        atomicAdd(&accX[v], vx); atomicAdd(&accY[v], vy); atomicAdd(&accZ[v], vz);
+        atomicAdd(&cnt[v], 1.0f);
+    }
+}
+
+__global__ void k_disp_point_set(int nPts, const float* bx, const float* by, const float* bz,
+                                 const float* accX, const float* accY, const float* accZ,
+                                 const float* cnt, float* px, float* py, float* pz)
+{
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= nPts) return;
+    const float inv = cnt[i] > 0.0f ? 1.0f / cnt[i] : 0.0f;
+    px[i] = bx[i] + accX[i] * inv;
+    py[i] = by[i] + accY[i] * inv;
+    pz[i] = bz[i] + accZ[i] * inv;
+}
+
+void launch_disp_point_accum(const GpuGeom& G, const int* fStart, const int* fVerts,
+                             const float* dX, const float* dY, const float* dZ,
+                             float* accX, float* accY, float* accZ, float* cnt)
+{
+    k_disp_point_accum<<<gridFor(G.nFaces), kBlock>>>(G, fStart, fVerts, dX, dY, dZ, accX, accY, accZ, cnt);
+}
+
+void launch_disp_point_set(int nPts, const float* bx, const float* by, const float* bz,
+                           const float* accX, const float* accY, const float* accZ,
+                           const float* cnt, float* px, float* py, float* pz)
+{
+    k_disp_point_set<<<gridFor(nPts), kBlock>>>(nPts, bx, by, bz, accX, accY, accZ, cnt, px, py, pz);
+}
+
 }  // namespace fvmcfd

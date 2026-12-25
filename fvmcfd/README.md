@@ -384,6 +384,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **acoustic-CFL 定位实验（2026-12-25）**：把 nozzle_hot 的 transonic 关掉（hot_notr3）后 dt=1e−3 与 5e−4 仍 100 步 NaN → 高声学 CFL 极限不是 transonic 项引起；是非定常可压缩 PIMPLE 里的某个显式项（待逐项 A/B：comp ddtCorr、pSrc、HbyA/U 修正、vanAlbada 权重）。
 
+
+**displacementLaplacian GPU 化（2026-12-25）**：`displacementLaplacianTo` 里 host 侧「按面/顶点把单元位移平均到点 + 计数」的循环搬到 GPU：`k_disp_point_accum`（每面一线程、atomicAdd float 累加 3 分量 + 计数）、`k_disp_point_set`（点位移=基点+acc/cnt）；新增 device 缓冲 dlaFS_/dlaFV_（面上点 CSR）、disp3D_、dlaBase*、dlaAcc*/Cnt、dlaPos*。3 分量 Laplace 解仍用 pcg。check_deform 5 项 PASS（dlap 数值随 float 累积顺序微变：基准差值 0.0516→0.048），全套 PASS。
+
 ## 3. 命令行
 
 ```
