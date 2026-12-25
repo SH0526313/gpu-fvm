@@ -429,6 +429,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 *Mach 差闭合于 OF fluid 能量参照（2026-12-25）*：能量方程补齐后 nozzle_hot 与 `of12_nozzle_hot_fluid` 逐项吻合：fvmcfd Umax 593.9 / T[819.5, 993.8] / p_g[−79162, 43367] / 局部 M(gamma=1.111) 1.968 vs OF fluid 596.8 / [794, 997] / [−79738, 45711] / 1.97（差 <1%）。check_transonic 的 hot 项改成按局部 a=√(γRT) 算 Mach（1.90–2.05）并要求 Tmin<900（防回退到 154K 过冷却），现已 PASS。
 
+
+*comp_ 变形 volSrc 乘 rho（2026-12-25）*：applyDeformedPoints 里对 comp_ 把 ALE 体积源 volSrc（(Vold−Vnew)/dt）乘上 rhoThermo（质量源）；cavity_deform_comp p 从 [−0.58, 5.60] 变 [−2.72, 3.46]（接近不可压的 rho≈3.3 倍），check_deform 7 项 PASS。
+
 ## 3. 命令行
 
 ```

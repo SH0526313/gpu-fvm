@@ -1799,6 +1799,7 @@ void Simulation::applyDeformedPoints()
         for (int c = 0; c < nCells_; ++c)
             src[static_cast<size_t>(c)] = static_cast<float>((mg_.cellVolume[static_cast<size_t>(c)] - g.cellVolume[static_cast<size_t>(c)]) * inv);
         volSrc_.up(src);
+        if (comp_) launch_mul_arr(nCells_, volSrc_.p, rhoThermo_.p, volSrc_.p);   // ALE mass source: rho*(Vold-Vnew)/dt
     }
     mg_ = g;
 }
