@@ -67,11 +67,30 @@ struct FaceRec {
 
 }  // namespace
 
+RefinedMesh refineSelectedTet(const PolyMesh& m, const std::vector<char>& mark);
+
 RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
 {
     if (!m.faceShift.empty() || !m.faceRotAngle.empty() || !m.amiRowPtr.empty())
         throw std::runtime_error("refine: cyclic/AMI/rotated-face meshes are not supported");
     const int nC = m.nCells;
+
+    {
+        std::vector<std::vector<int>> cf2(static_cast<size_t>(m.nCells));
+        for (int f = 0; f < m.nFaces; ++f) {
+            cf2[static_cast<size_t>(m.owner[f])].push_back(f);
+            if (f < m.nInternalFaces) cf2[static_cast<size_t>(m.neighbour[f])].push_back(f);
+        }
+        bool allHex = true;
+        for (int c = 0; c < m.nCells && allHex; ++c) {
+            const auto& cfv = cf2[static_cast<size_t>(c)];
+            if (cfv.size() != 6) { allHex = false; break; }
+            for (int f : cfv)
+                if (m.faceStart[f + 1] - m.faceStart[f] != 4) { allHex = false; break; }
+        }
+        if (!allHex) return refineSelectedTet(m, mark);
+    }
+
     if (nC <= 0) throw std::runtime_error("refine: empty mesh");
     if (static_cast<int>(mark.size()) != nC) throw std::runtime_error("refine: mark size mismatch");
 
@@ -283,8 +302,15 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
     // unmatched keyed faces (should not happen)
     for (const auto& kv : fdict) {
         const FaceRec& fr = outFaces[static_cast<size_t>(kv.second)];
-        if (fr.neighbour < 0 && fr.patch < 0)
-            throw std::runtime_error("refine: unmatched internal sub-face");
+        if (fr.neighbour < 0 && fr.patch < 0) {
+            std::string msg = "refine: unmatched internal sub-face verts=";
+            for (int v : fr.verts) msg += std::to_string(v) + " ";
+            msg += " owner=" + std::to_string(fr.owner);
+            for (int v : fr.verts) {
+                msg += " | (" + std::to_string(pts[v].x) + "," + std::to_string(pts[v].y) + "," + std::to_string(pts[v].z) + ")";
+            }
+            throw std::runtime_error(msg);
+        }
     }
 
     RefinedMesh out;
@@ -324,6 +350,217 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
             if (fr.patch != static_cast<int>(pi)) continue;
             pushFace(fr);
             ++p.nFaces;
+        }
+        nm.patches.push_back(p);
+    }
+    nm.nFaces = static_cast<int>(nm.owner.size());
+    return out;
+}
+
+
+// Generic polyhedral refinement: split every marked cell into tetrahedra, one per
+// (face, edge) pair (barycentric-style). Works for any face count, so it also
+// splits polyhedral cells created by earlier hanging-face refinements.
+RefinedMesh refineSelectedTet(const PolyMesh& m, const std::vector<char>& mark)
+{
+    if (!m.faceShift.empty() || !m.faceRotAngle.empty() || !m.amiRowPtr.empty())
+        throw std::runtime_error("refine: cyclic/AMI/rotated-face meshes are not supported");
+    const int nC = m.nCells;
+    if (static_cast<int>(mark.size()) != nC) throw std::runtime_error("refine: mark size mismatch");
+
+    std::vector<std::vector<int>> cellFaces(static_cast<size_t>(nC));
+    for (int f = 0; f < m.nFaces; ++f) {
+        cellFaces[static_cast<size_t>(m.owner[f])].push_back(f);
+        if (f < m.nInternalFaces) cellFaces[static_cast<size_t>(m.neighbour[f])].push_back(f);
+    }
+    std::vector<int> facePatch(static_cast<size_t>(m.nFaces), -1);
+    for (size_t pi = 0; pi < m.patches.size(); ++pi) {
+        const auto& P = m.patches[pi];
+        for (int f = P.startFace; f < P.startFace + P.nFaces; ++f)
+            facePatch[static_cast<size_t>(f)] = static_cast<int>(pi);
+    }
+    std::vector<int> childStart(static_cast<size_t>(nC + 1), 0);
+    for (int c = 0; c < nC; ++c) {
+        int nch = 1;
+        if (mark[static_cast<size_t>(c)]) {
+            nch = 0;
+            for (int f : cellFaces[static_cast<size_t>(c)])
+                nch += (m.faceStart[f + 1] - m.faceStart[f]);
+        }
+        childStart[static_cast<size_t>(c + 1)] = childStart[static_cast<size_t>(c)] + nch;
+    }
+    const int nNew = childStart[static_cast<size_t>(nC)];
+
+    std::vector<Vec3> pts = m.points;
+    std::unordered_map<std::uint64_t, int> edgeMid;
+    auto ekey = [](int a, int b) -> std::uint64_t {
+        if (a > b) std::swap(a, b);
+        return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(a)) << 32) |
+               static_cast<std::uint32_t>(b);
+    };
+    auto getEdgeMid = [&](int a, int b) -> int {
+        const std::uint64_t k = ekey(a, b);
+        auto it = edgeMid.find(k);
+        if (it != edgeMid.end()) return it->second;
+        const Vec3& pa = pts[static_cast<size_t>(a)];
+        const Vec3& pb = pts[static_cast<size_t>(b)];
+        const int id = static_cast<int>(pts.size());
+        pts.push_back(Vec3{0.5 * (pa.x + pb.x), 0.5 * (pa.y + pb.y), 0.5 * (pa.z + pb.z)});
+        edgeMid[k] = id;
+        return id;
+    };
+    std::vector<int> faceCentreId(static_cast<size_t>(m.nFaces), -1);
+    auto getFaceCentre = [&](int f) -> int {
+        if (faceCentreId[static_cast<size_t>(f)] >= 0) return faceCentreId[static_cast<size_t>(f)];
+        const Vec3 c = faceCentreOf(m, f);
+        const int id = static_cast<int>(pts.size());
+        pts.push_back(c);
+        faceCentreId[static_cast<size_t>(f)] = id;
+        return id;
+    };
+
+    std::vector<FaceRec> outFaces;
+    std::unordered_map<std::string, int> fdict;
+    std::vector<int> parentCell(static_cast<size_t>(nNew), -1);
+    auto pushFaceRec = [&](std::vector<int> vs, int ownerChild, int neighbour, int patch) {
+        FaceRec fr; fr.verts = std::move(vs); fr.owner = ownerChild; fr.neighbour = neighbour; fr.patch = patch;
+        outFaces.push_back(std::move(fr));
+    };
+    auto insertKeyed = [&](std::vector<int> vs, int ownerChild, int patch) {
+        const std::string key = faceKey(vs);
+        auto it = fdict.find(key);
+        if (it != fdict.end()) {
+            FaceRec& fr = outFaces[static_cast<size_t>(it->second)];
+            if (fr.neighbour >= 0 || fr.owner == ownerChild)
+                throw std::runtime_error("refine: face matched more than twice");
+            fr.neighbour = ownerChild;
+            return;
+        }
+        FaceRec fr; fr.verts = std::move(vs); fr.owner = ownerChild; fr.neighbour = -1; fr.patch = patch;
+        fdict.emplace(key, static_cast<int>(outFaces.size()));
+        outFaces.push_back(std::move(fr));
+    };
+
+    for (int c = 0; c < nC; ++c) {
+        const auto& cf = cellFaces[static_cast<size_t>(c)];
+        if (!mark[static_cast<size_t>(c)]) {
+            const int me = childStart[static_cast<size_t>(c)];
+            parentCell[static_cast<size_t>(me)] = c;
+            for (int f : cf) {
+                std::vector<int> vs;
+                for (int j = m.faceStart[f]; j < m.faceStart[f + 1]; ++j) vs.push_back(m.faceVerts[j]);
+                if (f < m.nInternalFaces) {
+                    const int own = m.owner[f], nei = m.neighbour[f];
+                    const int other = (own == c) ? nei : own;
+                    if (mark[static_cast<size_t>(other)]) continue;
+                    if (c != own) continue;
+                    pushFaceRec(std::move(vs), me, childStart[static_cast<size_t>(nei)], -1);
+                } else {
+                    pushFaceRec(std::move(vs), me, -1, facePatch[static_cast<size_t>(f)]);
+                }
+            }
+            continue;
+        }
+        std::vector<int> cv;
+        for (int f : cf)
+            for (int j = m.faceStart[f]; j < m.faceStart[f + 1]; ++j) cv.push_back(m.faceVerts[j]);
+        std::sort(cv.begin(), cv.end());
+        cv.erase(std::unique(cv.begin(), cv.end()), cv.end());
+        Vec3 cc{0, 0, 0};
+        for (int v : cv) { cc.x += m.points[v].x; cc.y += m.points[v].y; cc.z += m.points[v].z; }
+        const double invn = cv.empty() ? 0.0 : 1.0 / static_cast<double>(cv.size());
+        cc.x *= invn; cc.y *= invn; cc.z *= invn;
+        const int ccId = static_cast<int>(pts.size());
+        pts.push_back(cc);
+
+        int child = childStart[static_cast<size_t>(c)];
+        for (int f : cf) {
+            const int fs = m.faceStart[f], fe = m.faceStart[f + 1];
+            const int fcId = getFaceCentre(f);
+            const int own = m.owner[f];
+            const int otherCell = (f < m.nInternalFaces) ? ((own == c) ? m.neighbour[f] : own) : -1;
+            const bool hanging = (otherCell >= 0) && !mark[static_cast<size_t>(otherCell)];
+            const int npf = fe - fs;
+            for (int i = 0; i < npf; ++i) {
+                const int a = m.faceVerts[static_cast<size_t>(fs + i)];
+                const int b = m.faceVerts[static_cast<size_t>(fs + (i + 1) % npf)];
+                const int tid = child++;
+                parentCell[static_cast<size_t>(tid)] = c;
+                Vec3 cen{pts[a].x + pts[b].x + pts[fcId].x + pts[ccId].x,
+                         pts[a].y + pts[b].y + pts[fcId].y + pts[ccId].y,
+                         pts[a].z + pts[b].z + pts[fcId].z + pts[ccId].z};
+                cen.x *= 0.25; cen.y *= 0.25; cen.z *= 0.25;
+                auto emit = [&](std::vector<int> vs) {
+                    Vec3 qc{0, 0, 0};
+                    for (int x : vs) { qc.x += pts[x].x; qc.y += pts[x].y; qc.z += pts[x].z; }
+                    qc.x /= vs.size(); qc.y /= vs.size(); qc.z /= vs.size();
+                    const Vec3 n = faceNormal(pts, vs, qc);
+                    const double dd = n.x * (qc.x - cen.x) + n.y * (qc.y - cen.y) + n.z * (qc.z - cen.z);
+                    if (dd < 0.0) std::reverse(vs.begin(), vs.end());
+                    const bool onParentFace = (std::find(vs.begin(), vs.end(), a) != vs.end() &&
+                                               std::find(vs.begin(), vs.end(), b) != vs.end() &&
+                                               std::find(vs.begin(), vs.end(), fcId) != vs.end());
+                    if (onParentFace) {
+                        if (f >= m.nInternalFaces)
+                            pushFaceRec(vs, tid, -1, facePatch[static_cast<size_t>(f)]);
+                        else if (hanging)
+                            pushFaceRec(vs, tid, childStart[static_cast<size_t>(otherCell)], -1);
+                        else
+                            insertKeyed(vs, tid, -1);
+                    } else {
+                        insertKeyed(vs, tid, -1);
+                    }
+                };
+                emit({a, b, fcId});
+                emit({a, b, ccId});
+                emit({a, fcId, ccId});
+                emit({b, fcId, ccId});
+            }
+        }
+    }
+
+    for (const auto& kv : fdict) {
+        const FaceRec& fr = outFaces[static_cast<size_t>(kv.second)];
+        if (fr.neighbour < 0 && fr.patch < 0) {
+            std::string msg = "refine: unmatched internal sub-face verts=";
+            for (int v : fr.verts) msg += std::to_string(v) + " ";
+            msg += " owner=" + std::to_string(fr.owner);
+            for (int v : fr.verts) msg += " | (" + std::to_string(pts[v].x) + "," + std::to_string(pts[v].y) + "," + std::to_string(pts[v].z) + ")";
+            throw std::runtime_error(msg);
+        }
+    }
+
+    RefinedMesh out;
+    out.parentCell = std::move(parentCell);
+    PolyMesh& nm = out.mesh;
+    nm.points = std::move(pts);
+    nm.nPoints = static_cast<int>(nm.points.size());
+    std::vector<FaceRec> internal, boundary;
+    for (auto& fr : outFaces) {
+        if (fr.neighbour >= 0) internal.push_back(std::move(fr));
+        else boundary.push_back(std::move(fr));
+    }
+    for (auto& fr : internal) {
+        if (fr.owner > fr.neighbour) { std::swap(fr.owner, fr.neighbour); std::reverse(fr.verts.begin(), fr.verts.end()); }
+    }
+    nm.nCells = nNew;
+    nm.nInternalFaces = static_cast<int>(internal.size());
+    nm.faceStart.clear(); nm.faceStart.reserve(internal.size() + boundary.size() + 1);
+    nm.faceVerts.clear(); nm.owner.clear(); nm.neighbour.clear();
+    nm.faceStart.push_back(0);
+    auto pushFace = [&](const FaceRec& fr) {
+        for (int v : fr.verts) nm.faceVerts.push_back(v);
+        nm.faceStart.push_back(static_cast<int>(nm.faceVerts.size()));
+        nm.owner.push_back(fr.owner);
+    };
+    for (const auto& fr : internal) { pushFace(fr); nm.neighbour.push_back(fr.neighbour); }
+    for (size_t pi = 0; pi < m.patches.size(); ++pi) {
+        PolyMesh::Patch p = m.patches[pi];
+        p.startFace = static_cast<int>(nm.owner.size());
+        p.nFaces = 0;
+        for (const auto& fr : boundary) {
+            if (fr.patch != static_cast<int>(pi)) continue;
+            pushFace(fr); ++p.nFaces;
         }
         nm.patches.push_back(p);
     }

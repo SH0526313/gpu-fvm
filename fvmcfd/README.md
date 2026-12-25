@@ -360,6 +360,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **AMR 边界场重写 + 迭代驱动（2026-12-25）**：支持对 solver 写出的时间目录 refine——`rewriteBoundaryField` 把 `boundaryField` 的 `value nonuniform List<...>` 按**边界子面→父边界面最近质心**（`buildBoundaryParentMap`）重写；否则新面数变多、老列表长度不对，parser 报错。新增 `tools/amr_drive.py`（run → refine 场阈值 → run 迭代驱动）。`check_amr.py` 增第 4 项：从 solver 时间目录 refine（1024→8192 且能跑）✓，4 项全 PASS。**限制**：多 cycle 迭代 refine 会撞「cell is not a hexahedron」——上一轮选择性加密的悬挂面让相邻粗单元成 9 面 polyhedron，hex-8 拆法不能直接拆；要支持需 polyhedron 拆分（下一步）。
 
+
+**AMR 迭代驱动（2026-12-25）**：`amr_drive.py` 加 `--uniform`：cavity 2 cycle 迭代 → 单元 1024→8192→65536 全 PASS（每次 run 5 步→refine→把时间目录改名 0/→再 run）。另写了非 hex 单元的**四面体细分回退** `refineSelectedTet`（面-边→tet，barycentric 式）——对**共形**多面体网格可用，但对上一轮选择性加密后的网格仍会遇上「粗单元被悬挂子面切开 → 邻边不一致（非流形）」导致内部面配对失败（polyhedron 面-边配对不闭合）；要做真正的选择性多 cycle 需先做共面悬挂子面合并（face amalgamation）。
+
 ## 3. 命令行
 
 ```

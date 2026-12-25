@@ -27,6 +27,8 @@ def main():
     ap.add_argument("--field", default="p")
     ap.add_argument("--threshold", type=float, default=0.01)
     ap.add_argument("--levels", type=int, default=1)
+    ap.add_argument("--uniform", action="store_true",
+                    help="uniform refine every cycle (no field criterion)")
     args = ap.parse_args()
     exe = args.exe if os.path.isabs(args.exe) else os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), args.exe)
@@ -43,9 +45,11 @@ def main():
         tdir = sorted(glob.glob(os.path.join(fdir, "*")), key=lambda p: os.path.getmtime(p))[-1]
         tname = os.path.basename(tdir.rstrip("/\\"))
         nxt = os.path.join(args.outdir, "case_%d" % (cyc + 1))
-        r = subprocess.run([exe, "refine", "--case", fdir, "--time", tname, "--out-case", nxt,
-                            "--field", args.field, "--threshold", str(args.threshold),
-                            "--levels", str(args.levels)], capture_output=True, text=True)
+        rcmd = [exe, "refine", "--case", fdir, "--time", tname, "--out-case", nxt,
+                "--levels", str(args.levels)]
+        if not args.uniform:
+            rcmd += ["--field", args.field, "--threshold", str(args.threshold)]
+        r = subprocess.run(rcmd, capture_output=True, text=True)
         if r.returncode != 0:
             print("FAIL amr_drive refine cycle %d: %s" % (cyc, (r.stdout + r.stderr)[-500:])); sys.exit(1)
         # the refined case carries the source time directory (tname); make it the new 0/
