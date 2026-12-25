@@ -75,3 +75,12 @@ python tools\check_ami.py --exe build\fvmcfd.exe     # AMI 导热 + 通量守恒
 - **可压缩能量方程**：守恒标量 `ddt(rho,φ)+div(phi,φ)`、`rho*alpha` 扩散、T 解后立即 `launch_thermo_rho`（对齐 OF fluid `thermo_.correct()`）→ nozzle_hot T [819.5, 993.8]（OF fluid [794, 997]）、Umax 593.9（596.8）、局部 M(γ=1.111) 1.968（1.97）。
 - **transonic**：ddtCorr 对齐 OF（插值 rhoOld·Uold）；vanAlbada `div(phid,p)`；check_transonic hot 改能量基局部 Mach。
 - 全套 `tools/run_all_checks.py`：regression(3) + rotcyc(2) + ami(3) + deform(7) + transonic(3) + amr(4) 全 PASS。
+
+## 2026-12-26 能力面扩展（goal-182a96cb）
+
+- **VOF 两相** `3353d38`：`fvmcfd vof`（alpha FCT 输运 + 界面压缩 + 变密度动量 + PISO/p_rgh + 自适应 dt）；`cases/vof_dambreak`；`tools/check_vof.py`。
+- **kEpsilon + 6 个 TVD 限制器** `161f23e`（动量）：`RASModel kEpsilon` / `--turb kEpsilon`；`fvSchemes div(phi,U) bounded Gauss vanLeer|limitedLinear k|limitedLinearV k|Minmod|SuperBee|vanAlbada`（显式延迟修正）；`cases/bench3d_duct_ke`；check_turb/check_limiters；`cavity_of_50` baseline 因 fvSchemes 本写 limitedLinearV 被旧代码忽略而刷新。
+- **checkmesh / blockmesh** `0ff0b9e`：`fvmcfd checkmesh --case <dir> [--json]`（体积/面积/non-orth/skew/aspect/重复面/连通区/patch 检查，FAIL 非零退出）；`fvmcfd blockmesh --dict|--case`（单 hex block + simpleGrading + boundary → polyMesh）；`tools/check_mesh_tools.py`。
+- **SpalartAllmaras + 标量限制器** `4d922c7`：`RASModel SpalartAllmaras`（0/nuTilda，OF-12 SA 公式）；`k_scalar_assemble` 接 TVD 限制器（div(phi,k/omega/epsilon/T/nuTilda) 可选，upwind 默认）；`cases/bench3d_duct_sa`；check_sa/check_scalar_limiters。
+- **解析验证算例** `238036e`：`cases/couette_channel`、`poiseuille_channel`（fvOptions momentumSource）、`taylor_green`（双对 cyclic）；`tools/check_verif.py`（Couette max|ux−y| 4.2e−5；Poiseuille 9.7e−5；TGV ν_fit 0.10016/rel 1.6e−3）。
+- `run_all_checks.py` 现 **13 个脚本全 PASS**；未做：in-solver 动态 AMR face amalgamation（两次 subagent 因 REASONING_LOOP_ABORTED 中止未落地）、VOF 与动网格/AMR 耦合、SA ft1/ft2/粗糙壁面、DES/DDES。
