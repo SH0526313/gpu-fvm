@@ -3,6 +3,7 @@
 #include "fvmcfd/cli.hpp"
 #include "fvmcfd/amr.hpp"
 #include "fvmcfd/foam_io.hpp"
+#include "fvmcfd/mesh_tools.hpp"
 #include "fvmcfd/solver.hpp"
 #include "fvmcfd/vof_run.hpp"
 
@@ -41,8 +42,20 @@ void print_usage(std::ostream& os)
         "               [--write-fields <dir>] [--print-every N] [--quiet] [--verbose]\n"
         "  fvmcfd sweep --case <dir> --sweep <sweep.json> --outdir <dir> [options]\n"
         "  fvmcfd devices\n"
+        "  fvmcfd refine  --case <dir> --out-case <dir> [--time 0] [--levels N] [--box ...] [--field F --threshold T]\n"
+        "  fvmcfd checkmesh --case <dir> [--json <file>]\n"
+        "  fvmcfd blockmesh (--dict <blockMeshDict> | --case <dir>) [--out <caseDir>]\n"
         "  fvmcfd --version\n"
         "  fvmcfd --help\n"
+        "\n"
+        "checkmesh: reads constant/polyMesh only (no fields); prints counts, bounding box,\n"
+        "  volume/area stats, non-orthogonality, skewness, aspect ratio, patch table and\n"
+        "  topology/patch checks. exit 0 = OK (warnings allowed), 1 = FAIL or read error.\n"
+        "blockmesh: single-hex blockMeshDict subset -> <out>/constant/polyMesh (points, faces,\n"
+        "  owner, neighbour, boundary). Supports vertices, blocks hex + simpleGrading (uniform\n"
+        "  or one expansion ratio per direction), boundary faces, defaultPatch, scale; edges\n"
+        "  and mergePatchPairs are parsed and ignored. --case reads <case>/system/blockMeshDict\n"
+        "  and defaults --out to <case>.\n"
         "\n"
         "run / sweep options:\n"
         "  --case <dir>              OpenFOAM case directory (required)\n"
@@ -452,6 +465,65 @@ int main(int argc, char** argv)
             if (caseDir.empty()) throw std::runtime_error("vof: --case <dir> is required");
             if (cfg.outJson.empty()) cfg.outJson = caseDir + "/vof_result.json";
             return gpufvm::run_vof_case(caseDir, cfg);
+        } catch (const std::exception& e) {
+            std::cerr << "error: " << e.what() << "\n";
+            return 1;
+        }
+    }
+    if (argc > 1 && std::string(argv[1]) == "checkmesh") {
+        try {
+            std::string caseDir, jsonFile;
+            for (int i = 2; i < argc; ++i) {
+                const std::string a = argv[i];
+                auto next = [&]() -> std::string {
+                    if (i + 1 >= argc) throw std::runtime_error("missing value for " + a);
+                    return argv[++i];
+                };
+                if (a == "--case") caseDir = next();
+                else if (a == "--json" || a == "--out") jsonFile = next();
+                else if (a == "--help" || a == "-h") {
+                    std::cout << "Usage: fvmcfd checkmesh --case <dir> [--json <file>]\n";
+                    return 0;
+                } else throw std::runtime_error("unknown checkmesh option '" + a + "'");
+            }
+            if (caseDir.empty()) throw std::runtime_error("checkmesh: --case <dir> is required");
+            fvmcfd::CheckMeshOptions opt;
+            opt.caseDir = caseDir;
+            opt.jsonOut = jsonFile;
+            return fvmcfd::checkMeshCase(opt);
+        } catch (const std::exception& e) {
+            std::cerr << "error: " << e.what() << "\n";
+            return 1;
+        }
+    }
+    if (argc > 1 && std::string(argv[1]) == "blockmesh") {
+        try {
+            std::string dictFile, outCase, caseDir;
+            for (int i = 2; i < argc; ++i) {
+                const std::string a = argv[i];
+                auto next = [&]() -> std::string {
+                    if (i + 1 >= argc) throw std::runtime_error("missing value for " + a);
+                    return argv[++i];
+                };
+                if (a == "--dict") dictFile = next();
+                else if (a == "--out") outCase = next();
+                else if (a == "--case") caseDir = next();
+                else if (a == "--help" || a == "-h") {
+                    std::cout << "Usage: fvmcfd blockmesh (--dict <blockMeshDict> | --case <dir>) [--out <caseDir>]\n";
+                    return 0;
+                } else throw std::runtime_error("unknown blockmesh option '" + a + "'");
+            }
+            if (dictFile.empty()) {
+                if (caseDir.empty())
+                    throw std::runtime_error("blockmesh: --dict <blockMeshDict> or --case <dir> is required");
+                dictFile = caseDir + "/system/blockMeshDict";
+            }
+            if (outCase.empty()) {
+                if (caseDir.empty())
+                    throw std::runtime_error("blockmesh: --out <caseDir> is required when --case is not given");
+                outCase = caseDir;
+            }
+            return fvmcfd::blockMeshCase(dictFile, outCase);
         } catch (const std::exception& e) {
             std::cerr << "error: " << e.what() << "\n";
             return 1;
