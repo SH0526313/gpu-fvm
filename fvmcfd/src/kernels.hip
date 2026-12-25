@@ -584,10 +584,35 @@ __global__ void k_limit_grad_u(GpuGeom G, const float* Ux, const float* Uy, cons
 }
 
 // ---------------------------------------------------------------------------
+// TVD face limiters (OpenFOAM-12 limitFuncs, NVD/TVD form). convScheme codes for
+// momentum convection: 0 upwind, 1 central, 2 linearUpwind, 3 vanLeer,
+// 4 limitedLinear<k>, 5 limitedLinearV<k>, 6 Minmod, 7 SuperBee, 8 vanAlbada.
+__device__ inline float fvmcfd_nvd_r(float gradf, float gradcf)
+{
+    if (fabsf(gradf) < 1e-30f) return 0.0f;
+    if (fabsf(gradcf) >= 1000.0f * fabsf(gradf))
+        return 2.0f * 1000.0f * copysignf(1.0f, gradcf) * copysignf(1.0f, gradf) - 1.0f;
+    return 2.0f * (gradcf / gradf) - 1.0f;
+}
+
+__device__ inline float fvmcfd_tvd_limiter(int scheme, float r, float k)
+{
+    switch (scheme) {
+    case 3: return (r + fabsf(r)) / (1.0f + fabsf(r));                       // vanLeer
+    case 4: return fmaxf(fminf((2.0f / fmaxf(k, 1e-20f)) * r, 1.0f), 0.0f);  // limitedLinear k
+    case 5: return fmaxf(fminf((2.0f / fmaxf(k, 1e-20f)) * r, 1.0f), 0.0f);  // limitedLinearV k (per-component r)
+    case 6: return fmaxf(fminf(r, 1.0f), 0.0f);                              // Minmod
+    case 7: return fmaxf(fmaxf(fminf(2.0f * r, 1.0f), fminf(r, 2.0f)), 0.0f); // SuperBee
+    case 8: { const float rr = fmaxf(r, 0.0f); return rr * (rr + 1.0f) / (rr * rr + 1.0f); } // vanAlbada
+    default: return 0.0f;
+    }
+}
+
+// ---------------------------------------------------------------------------
 __global__ void k_momentum_assemble(GpuGeom G, GpuU U, const float* phi,
                                     const float* gradU, const float* gradP,
                                     const float* nuEffCell, const float* nutB, float nu,
-                                    float dt, int backward, int convScheme, float relax, int steady,
+                                    float dt, int backward, int convScheme, float convK, float relax, int steady,
                                     float* diag, float* upper, float* lower,
                                     float* rhsX, float* rhsY, float* rhsZ, const float* rho, const float* rhoOld)
 {
@@ -630,7 +655,7 @@ __global__ void k_momentum_assemble(GpuGeom G, GpuU U, const float* phi,
             const float FP = isOwn ? F : -F;       // outward flux from cell P
             const float w = G.w[f];
             float aPN = 0.0f;
-            if (convScheme == 0 || convScheme == 2) { // upwind (or linearUpwind implicit part)
+            if (convScheme == 0 || convScheme == 2 || convScheme >= 3) { // upwind (implicit part of all deferred-correction schemes)
                 if (FP >= 0.0f) d += FP; else aPN += FP;
             } else { // central linear
                 const float cP = isOwn ? w : (1.0f - w);
@@ -701,6 +726,74 @@ __global__ void k_momentum_assemble(GpuGeom G, GpuU U, const float* phi,
                 const float ey = F * (gradU[(1 * 3 + 0) * n + up] * dx + gradU[(1 * 3 + 1) * n + up] * dy + gradU[(1 * 3 + 2) * n + up] * dz);
                 const float ez = F * (gradU[(2 * 3 + 0) * n + up] * dx + gradU[(2 * 3 + 1) * n + up] * dy + gradU[(2 * 3 + 2) * n + up] * dz);
                 float exx = ex, eyy = ey, ezz = ez;
+                if (isOwn && up == nb) cyc_to_owner(G, f, exx, eyy, ezz);
+                if (!isOwn && up == o) cyc_to_nei(G, f, exx, eyy, ezz);
+                if (isOwn) { rx -= exx; ry -= eyy; rz -= ezz; }
+                else { rx += exx; ry += eyy; rz += ezz; }
+            }
+            // TVD limited convection: upwind implicit part above + explicit deferred correction
+            // F*(face_limited - face_upwind), evaluated with the lagged cell values and
+            // gradients (OpenFOAM Gauss <limitedLinear|vanLeer|Minmod|SuperBee|vanAlbada>).
+            if (convScheme >= 3) {
+                const int up = (F >= 0.0f) ? o : nb;
+                const int dn = (F >= 0.0f) ? nb : o;
+                // face centre expressed in the upwind cell's frame
+                float ucfx = G.Cfx[f], ucfy = G.Cfy[f], ucfz = G.Cfz[f];
+                if (up == nb) {
+                    if (G.faceRotAngle != nullptr && G.faceRotAngle[f] != 0.0f) {
+                        float rx, ry, rz;
+                        rot_about_f(ucfx, ucfy, ucfz, G.faceRotAxX[f], G.faceRotAxY[f], G.faceRotAxZ[f],
+                                    G.faceRotCx[f], G.faceRotCy[f], G.faceRotCz[f], G.faceRotAngle[f], rx, ry, rz);
+                        ucfx = rx; ucfy = ry; ucfz = rz;
+                    } else if (G.faceShiftX != nullptr) {
+                        ucfx -= G.faceShiftX[f]; ucfy -= G.faceShiftY[f]; ucfz -= G.faceShiftZ[f];
+                    }
+                }
+                // downwind cell value in the upwind frame
+                float nx = U.x[dn], ny = U.y[dn], nz = U.z[dn];
+                if (up == o) cyc_to_owner(G, f, nx, ny, nz);
+                else cyc_to_nei(G, f, nx, ny, nz);
+                // d = C_dn - C_up in the upwind frame; cyclic faces (neighbour centre lives in
+                // another frame) fall back to the face-midpoint distance 2*(Cf - C_up)
+                float dx, dy, dz;
+                if ((G.faceRotAngle != nullptr && G.faceRotAngle[f] != 0.0f) || G.faceShiftX != nullptr) {
+                    dx = 2.0f * (ucfx - G.Cx[up]);
+                    dy = 2.0f * (ucfy - G.Cy[up]);
+                    dz = 2.0f * (ucfz - G.Cz[up]);
+                } else {
+                    dx = G.Cx[dn] - G.Cx[up];
+                    dy = G.Cy[dn] - G.Cy[up];
+                    dz = G.Cz[dn] - G.Cz[up];
+                }
+                float gu[9];
+                for (int ii = 0; ii < 3; ++ii)
+                    for (int jj = 0; jj < 3; ++jj) gu[ii * 3 + jj] = gradU[(ii * 3 + jj) * n + up];
+                const float upx = U.x[up], upy = U.y[up], upz = U.z[up];
+                const float dux = nx - upx, duy = ny - upy, duz = nz - upz;
+                // wDown: linear interpolation weight of the downwind cell in the upwind frame
+                const float wDown = (F >= 0.0f) ? (1.0f - w) : w;
+                float qx = 0.0f, qy = 0.0f, qz = 0.0f;
+                if (convScheme == 5) {
+                    // limitedLinearV: OpenFOAM NVDVTVDV. r is a single scalar built from
+                    // gradf = |U_dn-U_up|^2 and gradcf = (U_dn-U_up) . (d . gradU_up).
+                    const float gdx = dx * gu[0] + dy * gu[1] + dz * gu[2];
+                    const float gdy = dx * gu[3] + dy * gu[4] + dz * gu[5];
+                    const float gdz = dx * gu[6] + dy * gu[7] + dz * gu[8];
+                    const float gradf = dux * dux + duy * duy + duz * duz;
+                    const float gradcf = dux * gdx + duy * gdy + duz * gdz;
+                    const float lim = fvmcfd_tvd_limiter(5, fvmcfd_nvd_r(gradf, gradcf), convK);
+                    qx = lim * dux; qy = lim * duy; qz = lim * duz;
+                } else {
+                    // OpenFOAM scalar limited schemes on vectors limit magSqr(|U|^2) (limitFuncs::magSqr)
+                    const float g2x = 2.0f * (upx * gu[0] + upy * gu[3] + upz * gu[6]);
+                    const float g2y = 2.0f * (upx * gu[1] + upy * gu[4] + upz * gu[7]);
+                    const float g2z = 2.0f * (upx * gu[2] + upy * gu[5] + upz * gu[8]);
+                    const float gradcf = dx * g2x + dy * g2y + dz * g2z;
+                    const float gradf = (nx * nx + ny * ny + nz * nz) - (upx * upx + upy * upy + upz * upz);
+                    const float lim = fvmcfd_tvd_limiter(convScheme, fvmcfd_nvd_r(gradf, gradcf), convK);
+                    qx = lim * dux; qy = lim * duy; qz = lim * duz;
+                }
+                float exx = F * wDown * qx, eyy = F * wDown * qy, ezz = F * wDown * qz;
                 if (isOwn && up == nb) cyc_to_owner(G, f, exx, eyy, ezz);
                 if (!isOwn && up == o) cyc_to_nei(G, f, exx, eyy, ezz);
                 if (isOwn) { rx -= exx; ry -= eyy; rz -= ezz; }
@@ -1247,6 +1340,134 @@ __global__ void k_nu_plus_nut(const float* alpha, const float* nut, float nu, fl
     if (i < n) out[i] = nu + alpha[i] * nut[i];
 }
 
+// ---------------------------------------------------------------------------
+// Standard k-epsilon (OpenFOAM-12 kEpsilon): Cmu=0.09, C1=1.44, C2=1.92, C3=0,
+// sigmak=1.0, sigmaEps=1.3. GbyNu = dev(twoSymm(gradU)) && gradU = S2 - (2/3)divU^2,
+// G = nutOld*GbyNu (production from the lagged nut, as in kEpsilon.C).
+__global__ void k_ke_gby_nu(GpuGeom G, const float* gradU, const float* nutOld,
+                            float* gbyNu, float* gProd)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    const int n = G.nCells;
+    float divU = 0.0f, S2 = 0.0f;
+    for (int i = 0; i < 3; ++i) divU += gradU[(i * 3 + i) * n + P];
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            const float sij = 0.5f * (gradU[(i * 3 + j) * n + P] + gradU[(j * 3 + i) * n + P]);
+            S2 += sij * sij;
+        }
+    }
+    S2 = 2.0f * S2;
+    const float g = S2 - (2.0f / 3.0f) * divU * divU;
+    gbyNu[P] = g;
+    gProd[P] = nutOld[P] * g;
+}
+
+// epsilonWallFunction (OpenFOAM-12): epsilon and G in wall-adjacent cells.
+//   yPlus = Cmu^0.25*y*sqrt(k)/nu, yPlusLam = yPlusLam(kappa, E)
+//   yPlus >  yPlusLam: G = (nutw+nu)*|dU/dn|*Cmu^0.25*sqrt(k)/(kappa*y),
+//                      eps = Cmu^0.75*k^1.5/(kappa*y)
+//   yPlus <= yPlusLam: G = 0, eps = 2*k*nu/y^2
+__device__ inline float fvmcfd_eps_wall_value(float kCell, float y, float nu)
+{
+    const float kSafe = fmaxf(kCell, 1e-20f);
+    const float ySafe = fmaxf(y, 1e-12f);
+    const float nuSafe = fmaxf(nu, 1e-30f);
+    const float Cmu25 = powf(0.09f, 0.25f);
+    const float Cmu75 = powf(0.09f, 0.75f);
+    const float yPlus = Cmu25 * ySafe * sqrtf(kSafe) / nuSafe;
+    if (yPlus > omegaWallYPlusLam(0.41f, 9.8f))
+        return Cmu75 * kSafe * sqrtf(kSafe) / (0.41f * ySafe);
+    return 2.0f * kSafe * nuSafe / (ySafe * ySafe);
+}
+
+__global__ void k_ke_wall_cells(GpuGeom G, const int* bcTypeEps, const float* k, float* eps,
+                                const float* nutB, const float* Ux, const float* Uy, const float* Uz,
+                                const float* Ubx, const float* Uby, const float* Ubz,
+                                float nu, float* gProd)
+{
+    const long long bf = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (bf >= G.nBFaces) return;
+    if (bcTypeEps[bf] != BCS_OMEGAWALL) return;
+    const int f = G.nIntFaces + (int)bf;
+    const int P = G.owner[f];
+    const float kk = fmaxf(k[P], 1e-20f);
+    const float y = fmaxf(G.wallDist[P], 1e-12f);
+    const float nuSafe = fmaxf(nu, 1e-30f);
+    const float Cmu25 = powf(0.09f, 0.25f);
+    const float yPlus = Cmu25 * y * sqrtf(kk) / nuSafe;
+    eps[P] = fvmcfd_eps_wall_value(kk, y, nu);
+    if (yPlus > omegaWallYPlusLam(0.41f, 9.8f)) {
+        const float dux = Ux[P] - Ubx[bf], duy = Uy[P] - Uby[bf], duz = Uz[P] - Ubz[bf];
+        const float magGradUw = sqrtf(dux * dux + duy * duy + duz * duz) * G.delta[f];
+        gProd[P] = (fmaxf(nutB[bf], 0.0f) + nuSafe) * magGradUw * Cmu25 * sqrtf(kk) / (0.41f * y);
+    } else {
+        gProd[P] = 0.0f;
+    }
+}
+
+__global__ void k_ke_eps_sources(GpuGeom G, const float* k, const float* eps, const float* gProd,
+                                 const float* divU, float* srcEps, float* sinkEps,
+                                 float C1, float C2, float C3)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    const float kk = fmaxf(k[P], 1e-20f), ee = fmaxf(eps[P], 1e-20f);
+    const float Gv = gProd[P];
+    // RHS: C1*G*eps/k - SuSp((2/3*C1 - C3)*divU, eps) - Sp(C2*eps/k, eps)
+    const float a = ((2.0f / 3.0f) * C1 - C3) * divU[P];
+    srcEps[P] = C1 * Gv * ee / kk + fmaxf(-a * ee, 0.0f);
+    sinkEps[P] = C2 * ee / kk + fmaxf(a, 0.0f);
+}
+
+__global__ void k_ke_k_sources(GpuGeom G, const float* k, const float* eps, const float* gProd,
+                               const float* divU, float* srcK, float* sinkK)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    const float kk = fmaxf(k[P], 1e-20f), ee = fmaxf(eps[P], 1e-20f);
+    // RHS: G - SuSp((2/3)*divU, k) - Sp(eps/k, k)
+    const float ck = (2.0f / 3.0f) * divU[P];
+    srcK[P] = gProd[P] + fmaxf(-ck * kk, 0.0f);
+    sinkK[P] = ee / kk + fmaxf(ck, 0.0f);
+}
+
+__global__ void k_ke_bounds(GpuGeom G, float* k, float* eps, float nu, float kMin)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    k[P] = fmaxf(k[P], kMin);
+    // kEpsilon::boundEpsilon(): eps >= Cmu*k^2/(nutMaxCoeff*nu)
+    eps[P] = fmaxf(eps[P], 0.09f * k[P] * k[P] / (1e5f * fmaxf(nu, 1e-30f)));
+}
+
+__global__ void k_ke_nut(GpuGeom G, const float* k, const float* eps, float* nut)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    const float ee = fmaxf(eps[P], 1e-20f);
+    nut[P] = 0.09f * k[P] * k[P] / ee;
+}
+
+// epsilonWallFunction matrix manipulation: fix eps in wall-adjacent cells (same
+// setValues() semantics as k_pin_omega_cells).
+__global__ void k_pin_epsilon_cells(GpuGeom G, const int* epsWallCell, const float* k,
+                                    float nu, float* diag, float* upper, float* lower, float* rhs)
+{
+    const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (P >= G.nCells) return;
+    if (epsWallCell[P] == 0) return;
+    for (int idx = G.cfStart[P]; idx < G.cfStart[P + 1]; ++idx) {
+        const int f = G.cfFaces[idx];
+        if (f >= G.nIntFaces) continue;
+        if (G.owner[f] == (int)P) upper[f] = 0.0f; else lower[f] = 0.0f;
+    }
+    const float d0 = diag[P];
+    const float wv = fvmcfd_eps_wall_value(k[P], G.wallDist[P], nu);
+    rhs[P] = d0 * wv;
+}
+
 __global__ void k_add_const(const float* a, float c, float* out, long long n)
 {
     const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
@@ -1533,12 +1754,12 @@ void launch_limit_grad_u(const GpuGeom& G, const float* ux, const float* uy, con
 void launch_momentum_assemble(const GpuGeom& G, const GpuU& U, const float* phi,
                               const float* gradU, const float* gradP, const float* nuEffCell,
                               const float* nutB, float nu,
-                              float dt, int backward, int convScheme, float relax, int steady,
+                              float dt, int backward, int convScheme, float convK, float relax, int steady,
                               float* diag, float* upper, float* lower,
                               float* rhsX, float* rhsY, float* rhsZ, const float* rho, const float* rhoOld)
 {
     k_momentum_assemble<<<gridFor(G.nCells), kBlock>>>(G, U, phi, gradU, gradP, nuEffCell, nutB,
-                                                       nu, dt, backward, convScheme, relax, steady,
+                                                       nu, dt, backward, convScheme, convK, relax, steady,
                                                        diag, upper, lower, rhsX, rhsY, rhsZ, rho, rhoOld);
 }
 
@@ -1793,6 +2014,49 @@ void launch_pin_omega_cells(const GpuGeom& G, const int* omegaWallCell, const fl
                             float nu, float* diag, float* upper, float* lower, float* rhs)
 {
     k_pin_omega_cells<<<gridFor(G.nCells), kBlock>>>(G, omegaWallCell, k, nu, diag, upper, lower, rhs);
+}
+
+void launch_ke_eval(const GpuGeom& G, const float* gradU, const float* nutOld,
+                    float* gbyNu, float* gProd)
+{
+    k_ke_gby_nu<<<gridFor(G.nCells), kBlock>>>(G, gradU, nutOld, gbyNu, gProd);
+}
+
+void launch_ke_wall_cells(const GpuGeom& G, const int* bcTypeEps, const float* k, float* eps,
+                          const float* nutB, const float* Ux, const float* Uy, const float* Uz,
+                          const float* Ubx, const float* Uby, const float* Ubz,
+                          float nu, float* gProd)
+{
+    k_ke_wall_cells<<<gridFor(G.nBFaces), kBlock>>>(G, bcTypeEps, k, eps, nutB, Ux, Uy, Uz, Ubx, Uby, Ubz, nu, gProd);
+}
+
+void launch_ke_eps_sources(const GpuGeom& G, const float* k, const float* eps, const float* gProd,
+                           const float* divU, float* srcEps, float* sinkEps,
+                           float C1, float C2, float C3)
+{
+    k_ke_eps_sources<<<gridFor(G.nCells), kBlock>>>(G, k, eps, gProd, divU, srcEps, sinkEps, C1, C2, C3);
+}
+
+void launch_ke_k_sources(const GpuGeom& G, const float* k, const float* eps, const float* gProd,
+                         const float* divU, float* srcK, float* sinkK)
+{
+    k_ke_k_sources<<<gridFor(G.nCells), kBlock>>>(G, k, eps, gProd, divU, srcK, sinkK);
+}
+
+void launch_ke_bounds(const GpuGeom& G, float* k, float* eps, float nu, float kMin)
+{
+    k_ke_bounds<<<gridFor(G.nCells), kBlock>>>(G, k, eps, nu, kMin);
+}
+
+void launch_ke_nut(const GpuGeom& G, const float* k, const float* eps, float* nut)
+{
+    k_ke_nut<<<gridFor(G.nCells), kBlock>>>(G, k, eps, nut);
+}
+
+void launch_pin_epsilon_cells(const GpuGeom& G, const int* epsWallCell, const float* k,
+                              float nu, float* diag, float* upper, float* lower, float* rhs)
+{
+    k_pin_epsilon_cells<<<gridFor(G.nCells), kBlock>>>(G, epsWallCell, k, nu, diag, upper, lower, rhs);
 }
 
 void launch_nu_plus_nut(const float* alpha, const float* nut, float nu, float* out, long long n)

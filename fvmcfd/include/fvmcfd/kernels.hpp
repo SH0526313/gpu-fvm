@@ -160,7 +160,7 @@ void launch_limit_grad_u(const GpuGeom& G, const float* ux, const float* uy, con
 void launch_momentum_assemble(const GpuGeom& G, const GpuU& U, const float* phi,
                               const float* gradU, const float* gradP, const float* nuEffCell,
                               const float* nutB, float nu,
-                              float dt, int backward, int convScheme, float relax, int steady,
+                              float dt, int backward, int convScheme, float convK, float relax, int steady,
                               float* diag, float* upper, float* lower,
                               float* rhsX, float* rhsY, float* rhsZ, const float* rho, const float* rhoOld);
 void launch_p_relax(const GpuGeom& G, float* p, const float* pOld, float alpha);
@@ -266,6 +266,24 @@ void launch_nu_plus_nut(const float* alpha, const float* nut, float nu, float* o
 void launch_add_const(const float* a, float c, float* out, long long n);
 void launch_pin_omega_cells(const GpuGeom& G, const int* omegaWallCell, const float* k,
                             float nu, float* diag, float* upper, float* lower, float* rhs);
+// --- k-epsilon (standard, OpenFOAM-12 kEpsilon) ---
+// GbyNu = dev(twoSymm(gradU)) && gradU; G = nutOld*GbyNu.
+void launch_ke_eval(const GpuGeom& G, const float* gradU, const float* nutOld,
+                    float* gbyNu, float* gProd);
+// epsilonWallFunction wall-cell treatment: recompute eps and G in wall-adjacent cells.
+void launch_ke_wall_cells(const GpuGeom& G, const int* bcTypeEps, const float* k, float* eps,
+                          const float* nutB, const float* Ux, const float* Uy, const float* Uz,
+                          const float* Ubx, const float* Uby, const float* Ubz,
+                          float nu, float* gProd);
+void launch_ke_eps_sources(const GpuGeom& G, const float* k, const float* eps, const float* gProd,
+                           const float* divU, float* srcEps, float* sinkEps,
+                           float C1, float C2, float C3);
+void launch_ke_k_sources(const GpuGeom& G, const float* k, const float* eps, const float* gProd,
+                         const float* divU, float* srcK, float* sinkK);
+void launch_ke_bounds(const GpuGeom& G, float* k, float* eps, float nu, float kMin);
+void launch_ke_nut(const GpuGeom& G, const float* k, const float* eps, float* nut);
+void launch_pin_epsilon_cells(const GpuGeom& G, const int* epsWallCell, const float* k,
+                              float nu, float* diag, float* upper, float* lower, float* rhs);
 
 // --- forces ------------------------------------------------------------------
 void launch_force_faces(const GpuGeom& G, const float* pb, const float* Ux, const float* Uy,

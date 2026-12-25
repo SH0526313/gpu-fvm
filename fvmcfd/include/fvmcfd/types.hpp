@@ -153,6 +153,7 @@ struct SchemeSettings {
     std::string divU;           // e.g. "Gauss linearUpwind grad(U)"
     std::string divK;           // e.g. "bounded Gauss upwind"
     std::string divOmega;       // e.g. "bounded Gauss upwind"
+    std::string divEpsilon;     // e.g. "bounded Gauss upwind" (kEpsilon)
     std::string laplacian;      // e.g. "Gauss linear corrected"
     std::string interpolation;  // e.g. "linear"
     std::string snGrad;         // e.g. "corrected"
@@ -180,18 +181,22 @@ struct PimpleSettings {
     SolverTionSettings uSolver;
     SolverTionSettings kSolver;
     SolverTionSettings omegaSolver;
+    SolverTionSettings epsilonSolver;
     SolverTionSettings pSolverFinal;
     SolverTionSettings uSolverFinal;
     SolverTionSettings kSolverFinal;
     SolverTionSettings omegaSolverFinal;
+    SolverTionSettings epsilonSolverFinal;
     double relaxU = 1.0;
     double relaxP = 1.0;
     double relaxK = 1.0;
     double relaxOmega = 1.0;
+    double relaxEpsilon = 1.0;
     double relaxRho = 1.0;
     // residualControl (fvSolution SIMPLE/PIMPLE block): stop when all listed field residuals are below tol
     bool hasResidualControl = false;
     double residP = -1.0, residU = -1.0, residK = -1.0, residOmega = -1.0, residT = -1.0;
+    double residEpsilon = -1.0;
 };
 
 struct TransportSettings {
@@ -263,7 +268,7 @@ struct FoamCase {
     std::string caseDir;
     std::string timeName = "0";
     PolyMesh mesh;
-    FieldData U, p, k, omega, nut;
+    FieldData U, p, k, omega, epsilon, nut;
     TimeSettings time;
     MotionSettings motion;
     SchemeSettings schemes;

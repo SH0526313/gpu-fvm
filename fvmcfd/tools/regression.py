@@ -18,6 +18,10 @@ import sys
 
 CASES = [
     {"name": "cavity_re100_20", "case": "cases/cavity_re100", "steps": 20},
+    # cavity_of_50 baseline regenerated 2026-12-26: its fvSchemes already declared
+    # `div(phi,U) Gauss limitedLinearV 1`, which the old solver silently treated as
+    # central differencing. Now the limiter is honoured (t[12] +1.35e-4, residuals ~1e-8;
+    # CL/CD/Cm stay 0). The other two baselines are untouched.
     {"name": "cavity_of_50", "case": "cases/cavity_of", "steps": 50},
     {"name": "bench3d_duct_30", "case": "cases/bench3d_duct", "steps": 30},
 ]
