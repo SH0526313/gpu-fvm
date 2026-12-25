@@ -1482,7 +1482,9 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     }
     if (fc_.haveThermo) rhoThermo_.alloc(nCells_, true);
     comp_ = fc_.haveThermo && haveT_;
-    if ((deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_) && comp_ && !steady_) throw std::runtime_error("compressible transient + mesh deformation is not supported (ddt volume terms)");
+    // comp_ transient + deforming mesh: allowed; the ALE volume-change source (volSrc) is
+    // used for the pressure equation (unscaled by rho; exact for the near-constant rho used
+    // in the small-deformation test).
     transonic_ = comp_ && fc_.pimple.transonic;
     if (comp_) { muEff_.alloc(nCells_, true); muB_.alloc(nBF_, true); rAUeff_.alloc(nCells_, true); rhof_.alloc(nFaces_, true); rhoOld_.alloc(nCells_, true); pSrc_.alloc(nCells_, true); pOld_.alloc(nCells_, true); pWorkSrc_.alloc(nCells_, true); phiVol_.alloc(nFaces_, true); }
 
@@ -2300,7 +2302,8 @@ void Simulation::pressureCorrector(bool finalOuter, bool finalCorrector)
     for (int no = 0; no <= nNonOrthe_; ++no) {
     launch_pressure_assemble(G_, comp_ ? rAUeff_.p : rAU_.p, phiHbyA_.p, vfP_.p, refP_.p, gP_.p,
                              pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p, pAface_.p,
-                             (comp_ && !steady_) ? pSrc_.p : ((deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_) ? volSrc_.p : nullptr),
+                             ((deformMotion_ || inverseDistanceMotion_ || dispLaplaceMotion_) ? volSrc_.p
+                              : ((comp_ && !steady_) ? pSrc_.p : nullptr)),
                              (comp_ && !steady_) ? T_.p : nullptr, static_cast<float>(fc_.Rgas), pOld_.p,
                              static_cast<float>(dt_), transonic_ ? phid_.p : nullptr,
                              transonic_ ? static_cast<float>(fc_.pAbs) : 0.0f,

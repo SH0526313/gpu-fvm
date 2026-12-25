@@ -1,0 +1,8 @@
+FoamFile
+{ version 2.0; format ascii; class dictionary; object dynamicMeshDict; }
+deformation
+{
+    amplitude 0.02;
+    omega 2.0;
+    direction (1 0 0);
+}

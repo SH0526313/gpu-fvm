@@ -97,7 +97,16 @@ def main():
         md6 = max(abs(a - b) for a, b in zip(p6, p4))
         good6 = finite6 and md6 > 0.01
         print(("PASS" if good6 else "FAIL"), "dlap_cavity per-patch tables 20 steps: finite=%s max|dp| vs dlap shared=%.4g" % (finite6, md6))
-        sys.exit(0 if (ok and good3 and good4 and good5 and good6) else 1)
+        # compressible (ideal-gas thermo + T) transient with affine mesh deformation
+        d7 = run(exe, os.path.join(root, "cases", "cavity_deform_comp"), 20, os.path.join(td, "compdef"))
+        p7 = last_p(d7)
+        if not p7:
+            print("FAIL cavity_deform_comp: field read failed"); sys.exit(1)
+        finite7 = all(math.isfinite(x) for x in p7)
+        good7 = finite7 and abs(max(p7)) < 20.0
+        print(("PASS" if good7 else "FAIL"), "cavity_deform_comp 20 steps (comp_+deformation): finite=%s p in [%.3g, %.3g]"
+              % (finite7, min(p7), max(p7)))
+        sys.exit(0 if (ok and good3 and good4 and good5 and good6 and good7) else 1)
 
 if __name__ == "__main__":
     main()

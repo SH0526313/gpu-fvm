@@ -393,6 +393,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **能量方程重试再回退（2026-12-25）**：pSrc 修复后再试守恒标量（ddt(rho,φ)+div(phi,φ)，压力功源×rho）：nozzle_hot dt=1e−3 100 步 finite，但 dt=2e−4 NaN，check_transonic 吐 NaN → 又一次放弃，恢复 d837794 源码。记录备查。
 
+
+**comp_ + 网格变形（2026-12-25）**：去掉「可压缩瞬态 + 变形」guard；pressureAssemble 瞬态源在变形时用 volSrc_（ALE 体积变化源，未乘 rho——小幅变形 rho 近常数近似），comp_ 仍用 psi·V/dt 隐式项 + pSrc=0。新 case `cases/cavity_deform_comp`（cavity_deform + thermophysicalProperties R100/Cp1000/pAbs1e5 + 0/T 300）：20 步 finite，p∈[−0.582, 5.6]（与不可压 cavity_deform [−0.83, 1.11] 量纲/rho 不同不可直比）；check_deform 增该项（7 项 PASS），全套 PASS。
+
 ## 3. 命令行
 
 ```

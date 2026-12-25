@@ -1,0 +1,5 @@
+FoamFile
+{ version 2.0; format ascii; class dictionary; object thermophysicalProperties; }
+R 100;
+Cp 1000;
+pAbs 1e5;
