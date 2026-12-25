@@ -193,7 +193,8 @@ void launch_scalar_assemble(const GpuGeom& G, const GpuS& S, const float* phi,
                             const float* srcExplicit, const float* sinkImplicit,
                             float dt, int backward, float relax, int steady,
                             float* diag, float* upper, float* lower, float* rhs,
-                            const float* rho, const float* rhoOld);
+                            const float* rho, const float* rhoOld,
+                            int convScheme, float convK);
 
 void launch_les_smagorinsky(const GpuGeom& G, const float* gradU, const float* lesDelta,
                             float cs, float* nut);
@@ -284,6 +285,14 @@ void launch_ke_bounds(const GpuGeom& G, float* k, float* eps, float nu, float kM
 void launch_ke_nut(const GpuGeom& G, const float* k, const float* eps, float* nut);
 void launch_pin_epsilon_cells(const GpuGeom& G, const int* epsWallCell, const float* k,
                               float nu, float* diag, float* upper, float* lower, float* rhs);
+
+// --- Spalart-Allmaras (OpenFOAM-12 SpalartAllmaras) ---
+// Evaluates chi/fv1/fv2/Stilda/fw from the lagged nuTilda, gradU and wall distance;
+// nut = fv1*nuTilda, explicit production+lateral diffusion, implicit destruction,
+// effective diffusivity (nuTilda+nu)/sigmaNut.
+void launch_sa_eval(const GpuGeom& G, const float* nuTilda, const float* gradU, const float* gradNuTilda,
+                    float nu, float* nut, float* src, float* sink, float* diff);
+void launch_sa_bound(const GpuGeom& G, float* nuTilda);
 
 // --- forces ------------------------------------------------------------------
 void launch_force_faces(const GpuGeom& G, const float* pb, const float* Ux, const float* Uy,

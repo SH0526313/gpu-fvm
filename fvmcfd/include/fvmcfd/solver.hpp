@@ -37,7 +37,7 @@ struct RunOptions {
     double alphaEndDeg = 0.0;
     double chord = -1.0;        // reference chord (default force lRef)
 
-    std::string turbModel = "case";  // case | laminar | kOmegaSST | smagorinsky | wale
+    std::string turbModel = "case";  // case | laminar | kOmegaSST | kEpsilon | SpalartAllmaras | smagorinsky | wale
     double cs = 0.17;           // Smagorinsky Cs
     double cw = 0.325;          // WALE Cw
 

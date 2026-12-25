@@ -77,7 +77,7 @@ void print_usage(std::ostream& os)
         "  --alpha-start <deg>       start angle\n"
         "  --alpha-end <deg>         end angle\n"
         "  --chord <double>          reference chord\n"
-        "  --turb <model>            case | laminar | kOmegaSST | kEpsilon | smagorinsky | wale\n"
+        "  --turb <model>            case | laminar | kOmegaSST | kEpsilon | SpalartAllmaras | smagorinsky | wale\n"
         "  --cs <double>             Smagorinsky constant (default 0.17)\n"
         "  --cw <double>             WALE constant (default 0.325)\n"
         "  --n-outer <int>           outer correctors\n"

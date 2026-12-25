@@ -109,6 +109,55 @@ bool contains(const std::string& s, const char* t)
     return s.find(t) != std::string::npos;
 }
 
+// Scalar convection scheme code (shared by the k/omega/epsilon/nuTilda/T transports).
+// 0 upwind, 1 linear, 2 linearUpwind, 3 vanLeer, 4 limitedLinear<k>, 5 limitedLinearV<k>,
+// 6 Minmod, 7 SuperBee, 8 vanAlbada. Matches fvmcfd_tvd_limiter in kernels.hip.
+struct ScalarConv {
+    int code = 0;
+    float k = 1.0f;
+};
+
+ScalarConv parseScalarConv(const std::string& raw)
+{
+    const std::string d = lowerStr(raw);
+    ScalarConv r;
+    int code = 0;
+    const char* key = nullptr;
+    float k = 1.0f;
+    if (contains(d, "linearupwind")) code = 2;
+    else if (contains(d, "limitedlinearv")) { code = 5; key = "limitedlinearv"; }
+    else if (contains(d, "limitedlinear")) { code = 4; key = "limitedlinear"; }
+    else if (contains(d, "vanleer")) code = 3;
+    else if (contains(d, "minmod")) code = 6;
+    else if (contains(d, "superbee")) code = 7;
+    else if (contains(d, "vanalbada")) code = 8;
+    else if (contains(d, "upwind")) code = 0;
+    else if (contains(d, "linear")) code = 1;
+    if (code == 4 || code == 5) {
+        const size_t pos = d.find(key) + std::strlen(key);
+        try {
+            size_t used = 0;
+            const double v = std::stod(d.substr(pos), &used);
+            if (used > 0) k = static_cast<float>(std::min(std::max(v, 0.0), 1.0));
+        } catch (...) {}
+    }
+    r.code = code;
+    r.k = k;
+    return r;
+}
+
+const char* turbModelName(int model)
+{
+    switch (model) {
+    case 1: return "kOmegaSST";
+    case 2: return "Smagorinsky";
+    case 3: return "WALE";
+    case 4: return "kEpsilon";
+    case 5: return "SpalartAllmaras";
+    default: return "laminar";
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Boundary condition mapping (OpenFOAM words -device codes)
 // ---------------------------------------------------------------------------
@@ -215,10 +264,10 @@ int mapEpsBc(const std::string& raw)
 
 struct BcHost {
     int nBF = 0;
-    std::vector<int> typeU, typeP, typeK, typeOm, typeEps, typeNut, typeT, forceMask;
+    std::vector<int> typeU, typeP, typeK, typeOm, typeEps, typeNut, typeT, typeNuT, forceMask;
     std::vector<float> inT, tb;
-    std::vector<float> inUx, inUy, inUz, inP, inK, inOm, inEps;
-    std::vector<float> ubx, uby, ubz, pb, kb, omb, epsb;
+    std::vector<float> inUx, inUy, inUz, inP, inK, inOm, inEps, inNuT;
+    std::vector<float> ubx, uby, ubz, pb, kb, omb, epsb, nuTb;
     std::vector<float> ksB, csB;   // nutkRoughWallFunction per-face Ks/Cs
     // uniformFixedValue time tables: field 0=U,1=p,2=k,3=omega,4=T
     struct TimeBc { int field = 0; int off = 0; int nF = 0; int nComp = 1;
@@ -279,15 +328,18 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
     b.typeEps.assign(n, BCS_ZEROGRAD);
     b.typeNut.assign(n, BCN_NORMAL);
     b.typeT.assign(n, BCS_ZEROGRAD);
+    b.typeNuT.assign(n, BCS_ZEROGRAD);
     b.inT.assign(n, 0.f); b.tb.assign(n, 0.f);
     b.forceMask.assign(n, 0);
     b.ksB.assign(n, 0.f); b.csB.assign(n, 0.f);
     b.inUx.assign(n, 0.f); b.inUy.assign(n, 0.f); b.inUz.assign(n, 0.f);
     b.inP.assign(n, 0.f); b.inK.assign(n, 0.f); b.inOm.assign(n, 0.f);
     b.inEps.assign(n, 0.f);
+    b.inNuT.assign(n, 0.f);
     b.ubx.assign(n, 0.f); b.uby.assign(n, 0.f); b.ubz.assign(n, 0.f);
     b.pb.assign(n, 0.f); b.kb.assign(n, 0.f); b.omb.assign(n, 0.f);
     b.epsb.assign(n, 0.f);
+    b.nuTb.assign(n, 0.f);
 
     const auto& patches = fc.mesh.patches;
     for (size_t pi = 0; pi < patches.size(); ++pi) {
@@ -304,10 +356,11 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
         const PatchFieldData& od = fc.omega.bc.size() > pi ? fc.omega.bc[pi] : PatchFieldData{};
         const PatchFieldData& ed = fc.epsilon.bc.size() > pi ? fc.epsilon.bc[pi] : PatchFieldData{};
         const PatchFieldData& nd = fc.nut.bc.size() > pi ? fc.nut.bc[pi] : PatchFieldData{};
+        const PatchFieldData& ntd = fc.nuTilda.bc.size() > pi ? fc.nuTilda.bc[pi] : PatchFieldData{};
 
         int tu = mapUbc(ud.type);
         int tp = mapPbc(pd.type);
-        int tk = BCS_ZEROGRAD, to = BCS_ZEROGRAD, te = BCS_ZEROGRAD, tn = BCN_NORMAL;
+        int tk = BCS_ZEROGRAD, to = BCS_ZEROGRAD, te = BCS_ZEROGRAD, tn = BCN_NORMAL, tnt = BCS_ZEROGRAD;
         if (model == 1) {
             tk = mapKbc(kd.type);
             to = mapObc(od.type);
@@ -316,11 +369,14 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
             tk = mapKbc(kd.type);
             te = mapEpsBc(ed.type);
             tn = mapNutBc(nd.type);
+        } else if (model == 5) {
+            tnt = mapKbc(ntd.type);
+            tn = mapNutBc(nd.type);
         }
         int tt = BCS_ZEROGRAD;
         if (fc.T.present && fc.T.bc.size() > pi) tt = mapKbc(fc.T.bc[pi].type);
         if (P.type == "empty") {
-            tu = BCU_EMPTY; tp = BCP_EMPTY; tk = BCS_EMPTY; to = BCS_EMPTY; te = BCS_EMPTY; tn = BCN_NORMAL; tt = BCS_EMPTY;
+            tu = BCU_EMPTY; tp = BCP_EMPTY; tk = BCS_EMPTY; to = BCS_EMPTY; te = BCS_EMPTY; tn = BCN_NORMAL; tt = BCS_EMPTY; tnt = BCS_EMPTY;
         }
         for (int i = 0; i < nF; ++i) {
             b.typeU[off + i] = tu;
@@ -330,6 +386,7 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
             b.typeEps[off + i] = te;
             b.typeNut[off + i] = tn;
             b.typeT[off + i] = tt;
+            b.typeNuT[off + i] = tnt;
         }
         if (P.type != "empty") {
             if (model == 1 && tn == BCN_NUTKROUGH) {
@@ -405,6 +462,9 @@ BcHost buildBcHost(const FoamCase& fc, int nInt, int nFaces, int model)
                 readScalarSource(kd, 0, off, nF, b.kb);
                 readScalarSource(ed, te == BCS_FIXED ? 0 : (te == BCS_INLETOUTLET ? 2 : (te == BCS_FIXEDGRADIENT ? 4 : -1)), off, nF, b.inEps);
                 readScalarSource(ed, 0, off, nF, b.epsb);
+            } else if (model == 5) {
+                readScalarSource(ntd, tnt == BCS_FIXED ? 0 : (tnt == BCS_INLETOUTLET ? 2 : (tnt == BCS_FIXEDGRADIENT ? 4 : -1)), off, nF, b.inNuT);
+                readScalarSource(ntd, 0, off, nF, b.nuTb);
             }
         }
     }
@@ -507,15 +567,17 @@ private:
     long long steps_ = 1;
     int nOuter_ = 1, nCorrectors_ = 1, nNonOrth_ = 0;
     bool steady_ = false;
-    double relaxP_ = 1.0, relaxK_ = 1.0, relaxOm_ = 1.0, relaxEps_ = 1.0, relaxRho_ = 1.0;
+    double relaxP_ = 1.0, relaxK_ = 1.0, relaxOm_ = 1.0, relaxEps_ = 1.0, relaxNuT_ = 1.0, relaxRho_ = 1.0;
     // solver tolerances resolved as: CLI flag > case fvSolution relTol > built-in default
     double pRelTol_ = 2e-2, pFinalRelTol_ = 2e-3;
     double uRelTol_ = 5e-2, uFinalRelTol_ = 1e-2;
     double turbRelTol_ = 1e-2, turbFinalRelTol_ = 1e-3;
     double epsRelTol_ = 1e-2, epsFinalRelTol_ = 1e-3;
-    int model_ = 0;  // 0 laminar, 1 SST, 2 Smagorinsky, 3 WALE, 4 kEpsilon
+    double nuTRelTol_ = 1e-2, nuTFinalRelTol_ = 1e-3;
+    int model_ = 0;  // 0 laminar, 1 SST, 2 Smagorinsky, 3 WALE, 4 kEpsilon, 5 SpalartAllmaras
     int backward_ = 0, convU_ = 0;
     float convK_ = 1.0f;   // limitedLinear coefficient k (fvSchemes "Gauss limitedLinear <k>")
+    ScalarConv cK_, cOm_, cEps_, cNuT_, cT_;   // scalar transport convection schemes
     bool limitGradU_ = false;
     float relaxU_ = 1.0f;
     // --- robustness knobs (env) ---
@@ -523,9 +585,9 @@ private:
     float relaxRampStart_ = 0.5f, relaxScale_ = 1.0f;
     bool rollback_ = false;
     int rollbackCount_ = 0;
-    float relaxUe_ = 1.0f, relaxPe_ = 1.0f, relaxKe_ = 1.0f, relaxOme_ = 1.0f, relaxEpse_ = 1.0f;
+    float relaxUe_ = 1.0f, relaxPe_ = 1.0f, relaxKe_ = 1.0f, relaxOme_ = 1.0f, relaxEpse_ = 1.0f, relaxNuTe_ = 1.0f;
     int convUe_ = 0, nNonOrthe_ = 0;
-    DBuf<float> bkUx_, bkUy_, bkUz_, bkp_, bkk_, bkom_, bkEps_, bkphi_;
+    DBuf<float> bkUx_, bkUy_, bkUz_, bkp_, bkk_, bkom_, bkEps_, bkphi_, bkNuT_;
     bool haveBackup_ = false;
     bool pSingular_ = false;
     int pRefCell_ = 0;
@@ -559,6 +621,7 @@ private:
     DBuf<float> Ubx_, Uby_, Ubz_, vfU_, rfx_, rfy_, rfz_, inUx_, inUy_, inUz_;
     DBuf<int> bcU_, bcP_, bcK_, bcOm_, bcEps_, bcNut_, forceMask_;
     DBuf<int> bcT_;
+    DBuf<int> bcNuT_;
     std::vector<int> probeCell_;
     bool comp_ = false;
     bool transonic_ = false;
@@ -595,15 +658,16 @@ private:
     std::vector<double> idWeights_;          // dense [nPoints * nMvFaces] (interior points)
     std::vector<double> idTimes_, idVals_;
     DBuf<float> volSrc_;   // ALE volume-change source: (Vold - Vnew)/dt for the pressure RHS
-    DBuf<float> inP_, inK_, inOm_, inEps_;
+    DBuf<float> inP_, inK_, inOm_, inEps_, inNuT_;
     DBuf<float> p_, pb_, vfP_, refP_;
     DBuf<float> k_, ko_, ko2_, kb_, vfK_, refK_;
     DBuf<float> om_, omo_, omo2_, omb_, vfOm_, refOm_;
     DBuf<float> eps_, epso_, epso2_, epsb_, vfEps_, refEps_;
+    DBuf<float> nuT_, nuTo_, nuTo2_, nuTb_, vfNuT_, refNuT_;
     DBuf<float> nut_, nut2_, nutB_;
-    DBuf<float> gU_, gP_, gK_, gOm_, gEps_;
+    DBuf<float> gU_, gP_, gK_, gOm_, gEps_, gNuT_;
     DBuf<float> pk_, gamma_, beta_, alphaK_, alphaOmega_, pom_, bso_, bo_, crossDiff_, gbyNu_;
-    DBuf<float> srcK_, sinkK_, srcOm_, sinkOm_, srcEps_, sinkEps_, diffCell_, nuEff_;
+    DBuf<float> srcK_, sinkK_, srcOm_, sinkOm_, srcEps_, sinkEps_, srcNuT_, sinkNuT_, diffCell_, nuEff_;
     DBuf<float> mDiag_, mUpper_, mLower_, mRhsX_, mRhsY_, mRhsZ_;
     DBuf<float> srhsX_, srhsY_, srhsZ_, divTmp_;
     DBuf<float> pDiag_, pUpper_, pLower_, pRhs_;
@@ -662,7 +726,7 @@ private:
     double lastPInitResid_ = 0.0, lastUResid_ = 0.0, lastKResid_ = 0.0, lastOmResid_ = 0.0, lastEpsResid_ = 0.0, lastTResid_ = 0.0;
     bool residualControlOn_ = false, stoppedByResidual_ = false;
     long long stoppedStep_ = 0;
-    double rcP_ = -1.0, rcU_ = -1.0, rcK_ = -1.0, rcOmega_ = -1.0, rcEps_ = -1.0, rcT_ = -1.0;
+    double rcP_ = -1.0, rcU_ = -1.0, rcK_ = -1.0, rcOmega_ = -1.0, rcEps_ = -1.0, rcT_ = -1.0, rcNuT_ = -1.0;
     int lastPIters_ = 0;
     double totalWall_ = 0.0;
     long long curStep_ = 0;
@@ -821,6 +885,7 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
         relaxK_ = fc.pimple.relaxK > 0.0 ? fc.pimple.relaxK : 1.0;
         relaxOm_ = fc.pimple.relaxOmega > 0.0 ? fc.pimple.relaxOmega : 1.0;
         relaxEps_ = fc.pimple.relaxEpsilon > 0.0 ? fc.pimple.relaxEpsilon : 1.0;
+        relaxNuT_ = fc.pimple.relaxNuTilda > 0.0 ? fc.pimple.relaxNuTilda : 1.0;
     }
     {
         // OpenFOAM relTol is a ratio to the initial residual, the same meaning as our
@@ -861,12 +926,18 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
         epsRelTol_ = interRel(opt.turbRelTolSet, opt.turbRelTol, ee.relTol, epsRelTol_);
         epsFinalRelTol_ = finalRel(opt.turbFinalRelTolSet, opt.turbFinalRelTol, eef.relTol,
                                    eef.tolerance, epsRelTol_, epsFinalRelTol_);
+        const auto& nts = fc.pimple.nuTildaSolver;
+        const auto& ntsf = fc.pimple.nuTildaSolverFinal;
+        nuTRelTol_ = interRel(opt.turbRelTolSet, opt.turbRelTol, nts.relTol, turbRelTol_);
+        nuTFinalRelTol_ = finalRel(opt.turbFinalRelTolSet, opt.turbFinalRelTol, ntsf.relTol,
+                                   ntsf.tolerance, nuTRelTol_, nuTFinalRelTol_);
     }
     relaxU_ = static_cast<float>(fc.pimple.relaxU > 0.0 ? fc.pimple.relaxU : 1.0);
     relaxRho_ = fc.pimple.relaxRho > 0.0 ? fc.pimple.relaxRho : 1.0;
     residualControlOn_ = fc.pimple.hasResidualControl;
     rcP_ = fc.pimple.residP; rcU_ = fc.pimple.residU; rcK_ = fc.pimple.residK; rcOmega_ = fc.pimple.residOmega;
     rcEps_ = fc.pimple.residEpsilon;
+    rcNuT_ = fc.pimple.residNuTilda;
     rcT_ = fc.pimple.residT;
     pRefCell_ = fc.pimple.pRefCell >= 0 && fc.pimple.pRefCell < nCells_ ? fc.pimple.pRefCell : 0;
     pRefValue_ = static_cast<float>(fc.pimple.pRefValue);
@@ -903,6 +974,11 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
             }
         }
     }
+    cK_ = parseScalarConv(fc.schemes.divK);
+    cOm_ = parseScalarConv(fc.schemes.divOmega);
+    cEps_ = parseScalarConv(fc.schemes.divEpsilon);
+    cNuT_ = parseScalarConv(fc.schemes.divNuTilda);
+    cT_ = parseScalarConv(fc.schemes.divT);
 
     // turbulence model
     {
@@ -912,6 +988,7 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
         else if (m == "smagorinsky") model_ = 2;
         else if (m == "wale") model_ = 3;
         else if (m == "kepsilon") model_ = 4;
+        else if (m == "spalartallmaras" || m == "spalart-allmaras") model_ = 5;
         else if (m == "case" || m.empty()) {
             const std::string st = lowerStr(fc.turbulence.simulationType);
             const std::string mm = lowerStr(fc.turbulence.model);
@@ -925,11 +1002,13 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
                 model_ = 1;
             } else if ((st == "ras" && contains(mm, "kepsilon")) || contains(mm, "kepsilon")) {
                 model_ = 4;
+            } else if ((st == "ras" && contains(mm, "spalartallmaras")) || contains(mm, "spalartallmaras")) {
+                model_ = 5;
             } else if (st == "laminar" || !fc.turbulence.turbulenceOn || mm.empty()) {
                 model_ = 0;
             } else {
                 throw std::runtime_error("unsupported turbulence model in case: " + fc.turbulence.model
-                                         + " (use --turb laminar|kOmegaSST|kEpsilon|smagorinsky|wale)");
+                                         + " (use --turb laminar|kOmegaSST|kEpsilon|SpalartAllmaras|smagorinsky|wale)");
             }
         } else {
             throw std::runtime_error("unknown --turb value: " + opt.turbModel);
@@ -940,6 +1019,9 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
     }
     if (model_ == 4 && (!fc.k.present || !fc.epsilon.present)) {
         throw std::runtime_error("kEpsilon requires k and epsilon fields in the case");
+    }
+    if (model_ == 5 && !fc.nuTilda.present) {
+        throw std::runtime_error("SpalartAllmaras requires the nuTilda field in the case");
     }
     cs_ = static_cast<float>(opt.cs);
     cw_ = static_cast<float>(opt.cw);
@@ -1292,7 +1374,7 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
     if (!opt_.quiet) {
         std::printf("fvmcfd: cells=%d faces=%d internal=%d boundary=%d | nu=%.6g rho=%.6g | model=%s | motion=%s\n",
                     nCells_, nFaces_, nInt_, nBF_, nu_, rho_,
-                    model_ == 1 ? "kOmegaSST" : (model_ == 2 ? "Smagorinsky" : (model_ == 3 ? "WALE" : (model_ == 4 ? "kEpsilon" : "laminar"))),
+                    turbModelName(model_),
                     motion_.enabled ? (motion_.mode == 0 ? "table/const" : (motion_.mode == 2 ? "ramp" : (motion_.mode == 3 ? "sine" : "constant"))) : "none");
         std::printf("fvmcfd: dt=%.6g steps=%lld t0=%.6g nOuter=%d nCorrectors=%d pSingular=%d\n",
                     dt_, steps_, startTime_, nOuter_, nCorrectors_, pSingular_ ? 1 : 0);
@@ -1514,6 +1596,7 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     bcK_.up(bc.typeK); bcOm_.up(bc.typeOm); bcEps_.up(bc.typeEps); bcNut_.up(bc.typeNut); forceMask_.up(bc.forceMask);
     ksB_.up(bc.ksB); csB_.up(bc.csB);
     bcT_.up(bc.typeT);
+    bcNuT_.up(bc.typeNuT);
 
     if (model_ == 1 || model_ == 4) {
         const FieldData& second = (model_ == 1) ? fc_.omega : fc_.epsilon;
@@ -1533,6 +1616,19 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
         kb_.up(bc.kb); inK_.up(bc.inK); vfK_.alloc(nBF_, true); refK_.alloc(nBF_, true);
         if (model_ == 1) { omb_.up(bc.omb); inOm_.up(bc.inOm); vfOm_.alloc(nBF_, true); refOm_.alloc(nBF_, true); }
         else { epsb_.up(bc.epsb); inEps_.up(bc.inEps); vfEps_.alloc(nBF_, true); refEps_.alloc(nBF_, true); }
+    } else if (model_ == 5) {
+        if (fc_.nuTilda.internal.size() != static_cast<size_t>(nCells_))
+            throw std::runtime_error("nuTilda internal size mismatch");
+        std::vector<float> tt(nCells_), nn(nCells_, 0.0f);
+        for (int i = 0; i < nCells_; ++i) {
+            tt[i] = static_cast<float>(fc_.nuTilda.internal[i]);
+            if (fc_.nut.present && fc_.nut.internal.size() == static_cast<size_t>(nCells_))
+                nn[i] = static_cast<float>(fc_.nut.internal[i]);
+        }
+        nuT_.up(tt); nuTo_.up(tt); nuTo2_.up(tt);
+        nuTb_.up(bc.nuTb); inNuT_.up(bc.inNuT); vfNuT_.alloc(nBF_, true); refNuT_.alloc(nBF_, true);
+        nut_.up(nn); nut2_.up(nn);
+        k_.alloc(nCells_, true);   // zero filler for the shared nut-boundary kernel (unused by BCN_WALL)
     } else {
         k_.alloc(nCells_, true); ko_.alloc(nCells_, true); ko2_.alloc(nCells_, true);
         om_.alloc(nCells_, true); omo_.alloc(nCells_, true); omo2_.alloc(nCells_, true);
@@ -1566,6 +1662,7 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
 
     gU_.alloc(9ULL * nCells_, true); gP_.alloc(3ULL * nCells_, true);
     gK_.alloc(3ULL * nCells_, true); gOm_.alloc(3ULL * nCells_, true); gEps_.alloc(3ULL * nCells_, true);
+    gNuT_.alloc(3ULL * nCells_, true);
 
     gbyNu_.alloc(nCells_, true);
     f23_.alloc(nCells_, true); sqrtS2_.alloc(nCells_, true); divU_.alloc(nCells_, true);
@@ -1576,6 +1673,7 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     srcK_.alloc(nCells_, true); sinkK_.alloc(nCells_, true);
     srcOm_.alloc(nCells_, true); sinkOm_.alloc(nCells_, true);
     srcEps_.alloc(nCells_, true); sinkEps_.alloc(nCells_, true);
+    srcNuT_.alloc(nCells_, true); sinkNuT_.alloc(nCells_, true);
     diffCell_.alloc(nCells_, true); nuEff_.alloc(nCells_, true);
 
     mDiag_.alloc(nCells_, true); mUpper_.alloc(nInt_, true); mLower_.alloc(nInt_, true);
@@ -1592,7 +1690,8 @@ void Simulation::setupMeshAndFields(const BcHost& bc)
     if (rollback_) { bkUx_.alloc(nCells_); bkUy_.alloc(nCells_); bkUz_.alloc(nCells_); bkp_.alloc(nCells_);
         bkphi_.alloc(nFaces_);
         if (model_ == 1) { bkk_.alloc(nCells_); bkom_.alloc(nCells_); }
-        else if (model_ == 4) { bkk_.alloc(nCells_); bkEps_.alloc(nCells_); } }
+        else if (model_ == 4) { bkk_.alloc(nCells_); bkEps_.alloc(nCells_); }
+        else if (model_ == 5) { bkNuT_.alloc(nCells_); } }
     omWallCell_.alloc(nCells_, true);
     {
         std::vector<float> pcv(nBF_, 0.0f), pcz(nBF_, 0.0f);
@@ -2024,6 +2123,8 @@ void Simulation::gradientsAll(bool withTurbGrads)
     } else if (model_ == 4 && withTurbGrads) {
         launch_grad_scalar(G_, k_.p, kb_.p, gK_.p);
         launch_grad_scalar(G_, eps_.p, epsb_.p, gEps_.p);
+    } else if (model_ == 5 && withTurbGrads) {
+        launch_grad_scalar(G_, nuT_.p, nuTb_.p, gNuT_.p);
     }
 }
 
@@ -2038,6 +2139,8 @@ void Simulation::refreshBcs(double)
     } else if (model_ == 4) {
         applyBcScalar(bcK_, inK_, k_, kb_, vfK_, refK_, phi_);
         applyBcScalar(bcEps_, inEps_, eps_, epsb_, vfEps_, refEps_, phi_);
+    } else if (model_ == 5) {
+        applyBcScalar(bcNuT_, inNuT_, nuT_, nuTb_, vfNuT_, refNuT_, phi_);
     }
 }
 
@@ -2510,7 +2613,8 @@ void Simulation::turbulenceCorrect(bool finalOuter)
         launch_scalar_assemble(G_, sOm, phi_.p, gOm_.p, diffCell_.p, nutB_.p, srcOm_.p, sinkOm_.p,
                                dt, backward_, steady_ ? relaxOme_ : 1.0f,
                                steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p,
-                               comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr);
+                               comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr,
+                               cOm_.code, cOm_.k);
         launch_pin_omega_cells(G_, omWallCell_.p, k_.p, static_cast<float>(nu_),
                                scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
         { LduSolveResult rOm = ldu_->bicgstab(scView_, om_.p, scRhs_.p, prm); lastOmResid_ = rOm.initialResidual; }
@@ -2525,7 +2629,8 @@ void Simulation::turbulenceCorrect(bool finalOuter)
         launch_scalar_assemble(G_, sK, phi_.p, gK_.p, diffCell_.p, nutB_.p, srcK_.p, sinkK_.p,
                                dt, backward_, steady_ ? relaxKe_ : 1.0f,
                                steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p,
-                               comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr);
+                               comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr,
+                               cK_.code, cK_.k);
         { LduSolveResult rK = ldu_->bicgstab(scView_, k_.p, scRhs_.p, prm); lastKResid_ = rK.initialResidual; }
         launch_sst_bounds(G_, k_.p, om_.p, static_cast<float>(nu_), 1e-15f);
         applyBcScalar(bcK_, inK_, k_, kb_, vfK_, refK_, phi_);
@@ -2573,7 +2678,8 @@ void Simulation::turbulenceCorrect(bool finalOuter)
         launch_scalar_assemble(G_, sEps, phi_.p, gEps_.p, diffCell_.p, nutB_.p, srcEps_.p, sinkEps_.p,
                                dt, backward_, steady_ ? relaxEpse_ : 1.0f,
                                steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p,
-                               comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr);
+                               comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr,
+                               cEps_.code, cEps_.k);
         launch_pin_epsilon_cells(G_, omWallCell_.p, k_.p, static_cast<float>(nu_),
                                  scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
         { LduSolveResult rE = ldu_->bicgstab(scView_, eps_.p, scRhs_.p, prmE); lastEpsResid_ = rE.initialResidual; }
@@ -2588,7 +2694,8 @@ void Simulation::turbulenceCorrect(bool finalOuter)
         launch_scalar_assemble(G_, sK, phi_.p, gK_.p, diffCell_.p, nutB_.p, srcK_.p, sinkK_.p,
                                dt, backward_, steady_ ? relaxKe_ : 1.0f,
                                steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p,
-                               comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr);
+                               comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr,
+                               cK_.code, cK_.k);
         { LduSolveResult rK = ldu_->bicgstab(scView_, k_.p, scRhs_.p, prm); lastKResid_ = rK.initialResidual; }
         launch_ke_bounds(G_, k_.p, eps_.p, static_cast<float>(nu_), 1e-15f);
         applyBcScalar(bcK_, inK_, k_, kb_, vfK_, refK_, phi_);
@@ -2596,6 +2703,38 @@ void Simulation::turbulenceCorrect(bool finalOuter)
 
         // 5. nut = Cmu*k^2/eps (correctNut)
         launch_ke_nut(G_, k_.p, eps_.p, nut2_.p);
+        std::swap(nut_, nut2_);
+        launch_nut_boundary(G_, bcNut_.p, nut_.p, k_.p, static_cast<float>(nu_), Ux_.p, Uy_.p, Uz_.p,
+                            Ubx_.p, Uby_.p, Ubz_.p, nutB_.p, ksB_.p, csB_.p);
+    } else if (model_ == 5) {
+        // Spalart-Allmaras (OpenFOAM-12 SpalartAllmaras, freestream/trim-free: no ft1/ft2 trip terms).
+        // nut = fv1*nuTilda; the nuTilda equation is assembled by scalar_assemble using
+        // div(phi,nuTilda) for the optional limited-convection deferred correction.
+        applyBcScalar(bcNuT_, inNuT_, nuT_, nuTb_, vfNuT_, refNuT_, phi_);
+        launch_sa_bound(G_, nuT_.p);
+        applyBcScalar(bcNuT_, inNuT_, nuT_, nuTb_, vfNuT_, refNuT_, phi_);
+        launch_grad_scalar(G_, nuT_.p, nuTb_.p, gNuT_.p);
+
+        launch_sa_eval(G_, nuT_.p, gU_.p, gNuT_.p, static_cast<float>(nu_),
+                       nut2_.p, srcNuT_.p, sinkNuT_.p, diffCell_.p);
+
+        LduSolverParams prm;
+        prm.maxIter = opt_.maxIterTurb;
+        prm.tolerance = opt_.absTol;
+        prm.relTol = finalOuter ? nuTFinalRelTol_ : nuTRelTol_;
+        if (comp_) launch_div_arr(nFaces_, phi_.p, rhof_.p, phiVol_.p);
+
+        GpuS sNuT = gpuS(nuT_, nuTo_, nuTo2_, nuTb_, vfNuT_, refNuT_);
+        launch_scalar_assemble(G_, sNuT, phi_.p, gNuT_.p, diffCell_.p, nutB_.p, srcNuT_.p, sinkNuT_.p,
+                               dt, backward_, steady_ ? relaxNuTe_ : 1.0f,
+                               steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p,
+                               comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr,
+                               cNuT_.code, cNuT_.k);
+        { LduSolveResult rN = ldu_->bicgstab(scView_, nuT_.p, scRhs_.p, prm); lastKResid_ = rN.initialResidual; }
+        launch_sa_bound(G_, nuT_.p);
+        applyBcScalar(bcNuT_, inNuT_, nuT_, nuTb_, vfNuT_, refNuT_, phi_);
+        launch_grad_scalar(G_, nuT_.p, nuTb_.p, gNuT_.p);
+
         std::swap(nut_, nut2_);
         launch_nut_boundary(G_, bcNut_.p, nut_.p, k_.p, static_cast<float>(nu_), Ux_.p, Uy_.p, Uz_.p,
                             Ubx_.p, Uby_.p, Ubz_.p, nutB_.p, ksB_.p, csB_.p);
@@ -2924,6 +3063,11 @@ void Simulation::writeFields(const std::string& dir, double time)
         if (model_ == 1) { om_.dl(oo.data()); omb_.dl(obv.data()); inOm_.dl(io.data()); }
         else { eps_.dl(oo.data()); epsb_.dl(obv.data()); inEps_.dl(io.data()); }
     }
+    std::vector<float> ntTv, ntTbv, ntTiv;
+    if (model_ == 5) {
+        ntTv.resize(nCells_); ntTbv.resize(nBF_); ntTiv.resize(nBF_);
+        nuT_.dl(ntTv.data()); nuTb_.dl(ntTbv.data()); inNuT_.dl(ntTiv.data());
+    }
     if (model_ >= 1) {
         nutv.resize(nCells_); nutbv.resize(nBF_);
         nut_.dl(nutv.data()); nutB_.dl(nutbv.data());
@@ -3029,6 +3173,10 @@ void Simulation::writeFields(const std::string& dir, double time)
             writeField("epsilon", fc_.epsilon.present ? fc_.epsilon : emptyField, "volScalarField", "[0 2 -3 0 0 0 0]", 1,
                        oo, zero3, zero3, obv, zero3, zero3, io, zero3, zero3);
         }
+    }
+    if (model_ == 5) {
+        writeField("nuTilda", fc_.nuTilda.present ? fc_.nuTilda : emptyField, "volScalarField", "[0 2 -1 0 0 0 0]", 1,
+                   ntTv, zero3, zero3, ntTbv, zero3, zero3, ntTiv, zero3, zero3);
     }
     if (model_ >= 1) {
         // SST and LES both write nut (LES has no k/omega transport equations).
@@ -3153,7 +3301,7 @@ void Simulation::writeJson()
     meta["case"] = opt_.caseDir;
     meta["cells"] = nCells_;
     meta["faces"] = nFaces_;
-    meta["turbulence"] = model_ == 1 ? "kOmegaSST" : (model_ == 2 ? "smagorinsky" : (model_ == 3 ? "wale" : (model_ == 4 ? "kEpsilon" : "laminar")));
+    meta["turbulence"] = turbModelName(model_);
     meta["motion"] = !motion_.enabled ? "none" : (motion_.mode == 2 ? "ramp" : (motion_.mode == 3 ? "sine" : (motion_.mode == 4 ? "constant" : "table")));
     meta["U"] = magUInf_;
     meta["k"] = kPeakUsed_ >= 0.0 ? kPeakUsed_ : opt_.kReduced;
@@ -3396,6 +3544,8 @@ void Simulation::run()
     } else if (model_ == 4) {
         applyBcScalar(bcK_, inK_, k_, kb_, vfK_, refK_, phi_);
         applyBcScalar(bcEps_, inEps_, eps_, epsb_, vfEps_, refEps_, phi_);
+    } else if (model_ == 5) {
+        applyBcScalar(bcNuT_, inNuT_, nuT_, nuTb_, vfNuT_, refNuT_, phi_);
     }
     gradientsAll(true);
     updateNu();
@@ -3454,6 +3604,7 @@ void Simulation::run()
             relaxUe_ = relaxU_ * f; relaxPe_ = relaxP_ * f;
             relaxKe_ = static_cast<float>(relaxK_) * f; relaxOme_ = static_cast<float>(relaxOm_) * f;
             relaxEpse_ = static_cast<float>(relaxEps_) * f;
+            relaxNuTe_ = static_cast<float>(relaxNuT_) * f;
             convUe_ = (step <= warmupUpwind_) ? 0 : convU_;
             nNonOrthe_ = (step <= nonOrthDefer_) ? 0 : nNonOrth_;
         }
@@ -3569,7 +3720,8 @@ void Simulation::run()
             launch_scalar_assemble(G_, sT, phi_.p, gT_.p, alphaCell_.p, alphaB_.p, srcT_.p, sinkT_.p,
                                    static_cast<float>(dt_), backward_, steady_ ? relaxUe_ : 1.0f, steady_ ? 1 : 0,
                                    scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p,
-                                   comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr);
+                                   comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr,
+                                   cT_.code, cT_.k);
             { LduSolveResult rT = ldu_->bicgstab(scView_, T_.p, scRhs_.p, prmT); lastTResid_ = rT.initialResidual; }
             applyBcScalar(bcT_, inT_, T_, Tb_, vfT_, refT_, phi_);
             launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
@@ -3603,6 +3755,12 @@ void Simulation::run()
                         for (int i = 0; i < nCells_; ++i) if (!std::isfinite(h[i])) { finite = false; break; }
                         if (!finite) break;
                     }
+                } else if (finite && model_ == 5) {
+                    for (DBuf<float>* b : {&nuT_, &nut_}) {
+                        b->dl(h.data());
+                        for (int i = 0; i < nCells_; ++i) if (!std::isfinite(h[i])) { finite = false; break; }
+                        if (!finite) break;
+                    }
                 }
             }
             if (!finite) {
@@ -3613,6 +3771,7 @@ void Simulation::run()
                     launch_copy(bkphi_.p, phi_.p, nFaces_);
                     if (model_ == 1) { launch_copy(bkk_.p, k_.p, nCells_); launch_copy(bkom_.p, om_.p, nCells_); }
                     else if (model_ == 4) { launch_copy(bkk_.p, k_.p, nCells_); launch_copy(bkEps_.p, eps_.p, nCells_); }
+                    else if (model_ == 5) { launch_copy(bkNuT_.p, nuT_.p, nCells_); }
                     relaxScale_ *= 0.5f;
                     std::printf("[rollback] step %lld non-finite -> restored (count=%d), relaxScale=%.4f\n", step, rollbackCount_, relaxScale_);
                     std::fflush(stdout);
@@ -3627,6 +3786,7 @@ void Simulation::run()
                 launch_copy(phi_.p, bkphi_.p, nFaces_);
                 if (model_ == 1) { launch_copy(k_.p, bkk_.p, nCells_); launch_copy(om_.p, bkom_.p, nCells_); }
                 else if (model_ == 4) { launch_copy(k_.p, bkk_.p, nCells_); launch_copy(eps_.p, bkEps_.p, nCells_); }
+                else if (model_ == 5) { launch_copy(nuT_.p, bkNuT_.p, nCells_); }
                 haveBackup_ = true;
             }
         }
@@ -3654,6 +3814,8 @@ void Simulation::run()
             } else if (model_ == 4) {
                 launch_copy(ko_.p, ko2_.p, nCells_); launch_copy(k_.p, ko_.p, nCells_);
                 launch_copy(epso_.p, epso2_.p, nCells_); launch_copy(eps_.p, epso_.p, nCells_);
+            } else if (model_ == 5) {
+                launch_copy(nuTo_.p, nuTo2_.p, nCells_); launch_copy(nuT_.p, nuTo_.p, nCells_);
             }
             if (haveT_) { launch_copy(To_.p, To2_.p, nCells_); launch_copy(T_.p, To_.p, nCells_); }
         }
@@ -3704,7 +3866,8 @@ void Simulation::run()
         if (residualControlOn_) {
             const bool okP = rcP_ <= 0.0 || lastPInitResid_ < rcP_;
             const bool okU = rcU_ <= 0.0 || lastUResid_ < rcU_;
-            const bool okK = rcK_ <= 0.0 || lastKResid_ < rcK_;
+            const bool okK = model_ == 5 ? (rcNuT_ <= 0.0 || lastKResid_ < rcNuT_)
+                                         : (rcK_ <= 0.0 || lastKResid_ < rcK_);
             const bool okO = rcOmega_ <= 0.0 || lastOmResid_ < rcOmega_;
             const bool okE = model_ != 4 || rcEps_ <= 0.0 || lastEpsResid_ < rcEps_;
             const bool okT = !haveT_ || rcT_ <= 0.0 || lastTResid_ < rcT_;

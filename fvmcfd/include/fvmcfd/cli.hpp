@@ -89,9 +89,10 @@ inline int parse_motion_mode(const std::string& s)
 
 inline std::string parse_turb_model(const std::string& s)
 {
-    if (s == "case" || s == "laminar" || s == "kOmegaSST" || s == "kEpsilon" || s == "smagorinsky" || s == "wale")
+    if (s == "case" || s == "laminar" || s == "kOmegaSST" || s == "kEpsilon" || s == "SpalartAllmaras"
+        || s == "spalartAllmaras" || s == "smagorinsky" || s == "wale")
         return s;
-    throw std::runtime_error("invalid turbulence model '" + s + "' (expected case|laminar|kOmegaSST|kEpsilon|smagorinsky|wale)");
+    throw std::runtime_error("invalid turbulence model '" + s + "' (expected case|laminar|kOmegaSST|kEpsilon|SpalartAllmaras|smagorinsky|wale)");
 }
 
 // ------------------------------------------------------- CLI override set --

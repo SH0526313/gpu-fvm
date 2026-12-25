@@ -2316,6 +2316,8 @@ void read_scheme_settings(FoamCase& c, const std::string& system_dir)
     s.divK = scheme_text(d, "divSchemes", "div(phi,k)", path);
     s.divOmega = scheme_text(d, "divSchemes", "div(phi,omega)", path);
     s.divEpsilon = scheme_text(d, "divSchemes", "div(phi,epsilon)", path);
+    s.divNuTilda = scheme_text(d, "divSchemes", "div(phi,nuTilda)", path);
+    s.divT = scheme_text(d, "divSchemes", "div(phi,T)", path);
     s.laplacian = scheme_text(d, "laplacianSchemes", "default", path);
     s.interpolation = scheme_text(d, "interpolationSchemes", "default", path);
     s.snGrad = scheme_text(d, "snGradSchemes", "default", path);
@@ -2365,7 +2367,9 @@ void read_solution_settings(FoamCase& c, const std::string& system_dir)
         fill_solver(lookupBase("k"), p.kSolver, path);
         fill_solver(lookupBase("omega"), p.omegaSolver, path);
         fill_solver(lookupBase("epsilon"), p.epsilonSolver, path);
+        fill_solver(lookupBase("nuTilda"), p.nuTildaSolver, path);
         if (p.epsilonSolver.solver.empty() && p.epsilonSolver.relTol <= 0.0) p.epsilonSolver = p.omegaSolver;
+        if (p.nuTildaSolver.solver.empty() && p.nuTildaSolver.relTol <= 0.0) p.nuTildaSolver = p.kSolver;
         // Final-iteration solver settings are recorded separately: PIMPLE uses them for the
         // last corrector (often relTol 0 + a tight tolerance).
         p.pSolverFinal = p.pSolver;
@@ -2373,11 +2377,13 @@ void read_solution_settings(FoamCase& c, const std::string& system_dir)
         p.kSolverFinal = p.kSolver;
         p.omegaSolverFinal = p.omegaSolver;
         p.epsilonSolverFinal = p.epsilonSolver;
+        p.nuTildaSolverFinal = p.nuTildaSolver;
         if (lookupFinal("p")) fill_solver(lookupFinal("p"), p.pSolverFinal, path);
         if (lookupFinal("U")) fill_solver(lookupFinal("U"), p.uSolverFinal, path);
         if (lookupFinal("k")) fill_solver(lookupFinal("k"), p.kSolverFinal, path);
         if (lookupFinal("omega")) fill_solver(lookupFinal("omega"), p.omegaSolverFinal, path);
         if (lookupFinal("epsilon")) fill_solver(lookupFinal("epsilon"), p.epsilonSolverFinal, path);
+        if (lookupFinal("nuTilda")) fill_solver(lookupFinal("nuTilda"), p.nuTildaSolverFinal, path);
     }
 
     const DictNode* pimple = find_exact(d, "PIMPLE");
@@ -2440,6 +2446,7 @@ void read_solution_settings(FoamCase& c, const std::string& system_dir)
             const double vr = relax_for("rho"); if (vr > 0.0) p.relaxRho = vr;
             const double vo = relax_for("omega"); if (vo > 0.0) p.relaxOmega = vo;
             const double ve = relax_for("epsilon"); if (ve > 0.0) p.relaxEpsilon = ve;
+            const double vn = relax_for("nuTilda"); if (vn > 0.0) p.relaxNuTilda = vn;
         }
     }
     // residualControl: dict of field -> tolerance (keys may be regex such as "(k|omega)")
@@ -2454,6 +2461,7 @@ void read_solution_settings(FoamCase& c, const std::string& system_dir)
             else if (regex_key_match(e.key, "k")) { p.hasResidualControl = true; p.residK = v; }
             else if (regex_key_match(e.key, "omega")) { p.hasResidualControl = true; p.residOmega = v; }
             else if (regex_key_match(e.key, "epsilon")) { p.hasResidualControl = true; p.residEpsilon = v; }
+            else if (regex_key_match(e.key, "nuTilda")) { p.hasResidualControl = true; p.residNuTilda = v; }
             else if (regex_key_match(e.key, "T")) { p.hasResidualControl = true; p.residT = v; }
         }
     }
@@ -2530,6 +2538,7 @@ FoamCase readFoamCase(const std::string& caseDir, const std::string& timeName)
     c.omega = read_field_file(timeDir + "/omega", "omega", 1, m, false);
     c.epsilon = read_field_file(timeDir + "/epsilon", "epsilon", 1, m, false);
     c.nut = read_field_file(timeDir + "/nut", "nut", 1, m, false);
+    c.nuTilda = read_field_file(timeDir + "/nuTilda", "nuTilda", 1, m, false);
     c.T = read_field_file(timeDir + "/T", "T", 1, m, false);
 
     read_time_settings(c, systemDir);

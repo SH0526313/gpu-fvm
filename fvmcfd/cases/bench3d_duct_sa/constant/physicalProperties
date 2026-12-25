@@ -1,0 +1,4 @@
+FoamFile
+{ version 2.0; format ascii; class dictionary; object physicalProperties; }
+viscosityModel constant;
+nu 1e-5;
