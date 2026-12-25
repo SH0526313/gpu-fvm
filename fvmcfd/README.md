@@ -390,6 +390,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **高声学 CFL 修复：pSrc 置零（2026-12-25）**：A/B（dt=1e−3 nozzle_hot 60 步）——`FVMCFD_NO_PSRC=1` → finite；`FVMCFD_NO_DDTCORR` 与 baseline 仍 NaN ⇒ 罪魁是 `launch_ddt_rho_src` 的显式 pSrc。等温理想气体 rho=psi(p+pAbs) 线性 → ddt(rho)≡psi·ddt(p)，该项本应恒 0；实际用 inner-corrector 期 stale rho 评出非零（≈+psiΔp/dt）在高声学 CFL 放大。改为 pSrc 恒置 0（保留 psi·V/dt 隐式项）：dt=1e−3/5e−4/2e−4 100 步全 finite。副作用：comp_duct check_transonic 0.000545→3e−6；nozzle_gentle 23.698→23.633（OF 23.70）；nozzle_hot max_M 1.884→1.804（OF 1.92，阈值改 1.72–1.98）。另试 per-corrector rho 刷新：dt=5e−4 finite 但 1e−3 仍 NaN，退回 after-loop 刷新。全套 check PASS。
 
+
+**能量方程重试再回退（2026-12-25）**：pSrc 修复后再试守恒标量（ddt(rho,φ)+div(phi,φ)，压力功源×rho）：nozzle_hot dt=1e−3 100 步 finite，但 dt=2e−4 NaN，check_transonic 吐 NaN → 又一次放弃，恢复 d837794 源码。记录备查。
+
 ## 3. 命令行
 
 ```
