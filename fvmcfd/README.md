@@ -411,6 +411,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **能量方程第三次尝试（2026-12-25）**：守恒标量 + 修正扩散系数为 rho*alpha（先前漏乘 rho）：nozzle_hot dt=1e−3 100 步 finite，但 dt=2e−4 仍 NaN，check_transonic 吐 NaN → 再次回退（恢复 c948088 源码）。
 
+
+**OF fluid（带能量）参照与 T 场对照（2026-12-25）**：of12-ref 跑通 `of12_nozzle_hot_fluid`（fluid 求解器，heRhoThermo/perfectGas/hConst，molWeight 83.1446→R=100，Cp=1000→gamma=1.111，400 步稳，稳态 max|U| 596.8、T∈[794,997]、p_g∈[−79738,45711]、局部 Mach≈1.97）。fvmcfd 同算例（当前非守恒 T 方程）：Umax 576.8、**T∈[154.2, 989.9]**、p_g∈[−96257, 37285]、局部 M=4.53 → 我们的 T 方程压力功/冷却严重过头（154K vs 794K），说明「非守恒 T 方程」本身就是错的；前三次守恒 T 尝试失败可能因为还缺 KE 项（OF 的 he 方程含 `ddt(rho,K)+div(phi,K)`）与 Dp/Dt 的正确摆放。
+
 ## 3. 命令行
 
 ```
