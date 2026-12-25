@@ -420,6 +420,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **能量方程第五次尝试（2026-12-25）**：A/B 关掉 KE 源（只留 dpdt/Cp），保守标量 + rho*alpha 扩散：dt=1e−3 finite，**dt=2e−4 仍 NaN** → 不稳源不在 KE 项，而在守恒标量-form本身与 rho(T) 反馈（T→rho→psi→p 的显式耦合，dt 越小越强）。已回退（恢复 c948088 源码）。五次尝试均同结论。
 
+
+*能量方程第六次尝试（2026-12-25）*：守恒 T + rho*alpha 扩散 + 瞬态系数改用滞后 rhoOld：dt=1e-3 finite，dt=2e-4 仍 NaN，已回退。六次尝试结论一致：守恒 T 在 dt=2e-4 下不稳；下一步需把 T 方程的隐式耦合（rho(T)、psi(T)）按 OF fluid 的 thermo.correct 顺序搬，或借 OF 的 T 场做单元级逐项 A/B。
+
 ## 3. 命令行
 
 ```
