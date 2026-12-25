@@ -424,6 +424,7 @@ int main(int argc, char** argv)
         try {
             std::string caseDir, outCase, timeName = "0";
             int levels = 1;
+            fvmcfd::RefineCriteria crit;
             for (int i = 2; i < argc; ++i) {
                 const std::string a = argv[i];
                 auto next = [&]() -> std::string {
@@ -434,13 +435,21 @@ int main(int argc, char** argv)
                 else if (a == "--out-case") outCase = next();
                 else if (a == "--time") timeName = next();
                 else if (a == "--levels") levels = std::stoi(next());
+                else if (a == "--box") {
+                    crit.useBox = true;
+                    double v6[6];
+                    for (int k = 0; k < 6; ++k) v6[k] = std::stod(next());
+                    crit.bmin[0] = v6[0]; crit.bmin[1] = v6[2]; crit.bmin[2] = v6[4];
+                    crit.bmax[0] = v6[1]; crit.bmax[1] = v6[3]; crit.bmax[2] = v6[5];
+                } else if (a == "--field") crit.field = next();
+                else if (a == "--threshold") crit.threshold = std::stod(next());
                 else if (a == "--help") {
-                    std::cout << "Usage: fvmcfd refine --case <dir> --out-case <dir> [--time 0] [--levels N]\n";
+                    std::cout << "Usage: fvmcfd refine --case <dir> --out-case <dir> [--time 0] [--levels N] [--box x0 x1 y0 y1 z0 z1] [--field U --threshold 0.5]\n";
                     return 0;
                 } else throw std::runtime_error("unknown refine option '" + a + "'");
             }
             if (caseDir.empty() || outCase.empty()) throw std::runtime_error("refine: --case and --out-case are required");
-            fvmcfd::writeRefinedCase(caseDir, timeName, outCase, levels);
+            fvmcfd::writeRefinedCaseSelected(caseDir, timeName, outCase, levels, crit);
             std::cout << "refined: " << outCase << "\n";
             return 0;
         } catch (const std::exception& e) {

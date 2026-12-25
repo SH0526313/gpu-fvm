@@ -55,10 +55,45 @@ def main():
         r2 = subprocess.run([exe, "run", "--case", out, "--steps", "5", "--out", res, "--quiet"],
                             capture_output=True, text=True)
         ran = (r2.returncode == 0)
+        # selective box refinement: lower-left quadrant of the unit cavity (256 of 1024 cells)
+        sout = os.path.join(td, "sel")
+        r3 = subprocess.run([exe, "refine", "--case", case, "--out-case", sout,
+                             "--box", "0", "0.5", "0", "0.5", "-1", "1"], capture_output=True, text=True)
+        ok_sel = False; nsel = 0; sel_vols = []
+        if r3.returncode == 0:
+            pm2 = os.path.join(sout, "constant", "polyMesh")
+            own2 = [int(x) for x in read_list(os.path.join(pm2, "owner")).split()]
+            nb2 = [int(x) for x in read_list(os.path.join(pm2, "neighbour")).split()]
+            faces2 = re.findall(r"(\d+)\(([^)]*)\)", read_list(os.path.join(pm2, "faces")))
+            pts2 = [tuple(map(float, m.groups())) for m in re.finditer(
+                r"\(([-0-9.eE]+) ([-0-9.eE]+) ([-0-9.eE]+)\)", read_list(os.path.join(pm2, "points")))]
+            nsel = max(own2) + 1
+            vol2 = collections.defaultdict(float)
+            for f, (nvs, vs) in enumerate(faces2):
+                vs = [int(v) for v in vs.split()]
+                c = [sum(pts2[v][k] for v in vs) / len(vs) for k in range(3)]
+                sf = [0.0, 0.0, 0.0]
+                for m in range(len(vs)):
+                    a_ = pts2[vs[m]]; b_ = pts2[vs[(m + 1) % len(vs)]]
+                    u = [a_[k] - c[k] for k in range(3)]; w = [b_[k] - c[k] for k in range(3)]
+                    cr = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+                    for k in range(3): sf[k] += cr[k] * 0.5
+                v2 = sum(c[k] * sf[k] for k in range(3)) / 3.0
+                vol2[own2[f]] += v2
+                if f < len(nb2): vol2[nb2[f]] -= v2
+            sv = list(vol2.values())
+            sel_vols = [min(sv), max(sv)]
+            r4 = subprocess.run([exe, "run", "--case", sout, "--steps", "5",
+                                 "--out", os.path.join(td, "sel.json"), "--quiet"],
+                                capture_output=True, text=True)
+            ok_sel = (nsel == 2816 and min(sv) > 0 and len(set(round(x, 12) for x in sv)) == 2 and r4.returncode == 0)
         print(("PASS" if (ok_vol and ran) else "FAIL"),
-              "amr resolve cavity_re100 refine x1: nCells=%d vol[%.3g, %.3g] positive=%s solver_ran=%s"
+              "amr uniform cavity_re100 refine x1: nCells=%d vol[%.3g, %.3g] positive=%s solver_ran=%s"
               % (nC, vmin, vmax, vmin > 0, ran))
-        sys.exit(0 if (ok_vol and ran) else 1)
+        print(("PASS" if ok_sel else "FAIL"),
+              "amr selective box cavity (0..0.5)^2: nCells=%d (expect 2816) vol[%.3g, %.3g] sizes=2 solver_ran"
+              % (nsel, sel_vols[0] if sel_vols else 0, sel_vols[1] if sel_vols else 0))
+        sys.exit(0 if (ok_vol and ran and ok_sel) else 1)
 
 if __name__ == "__main__":
     main()

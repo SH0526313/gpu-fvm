@@ -351,6 +351,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **AMR 第一步：静态 uniform refineMesh（2026-12-25）**：新增 `amr.hpp/cpp` + `fvmcfd refine --case <in> --out-case <out> [--time 0] [--levels N]`：全六面体网格每个单元 2×2×2 细分（8 子单元；新点=顶点+边中点+面心+cell 心；子面按顶点集去重、owner<neighbour；边界子面继承 patch），场按父单元零阶赋值重写 internalField，system/constant 字典复制。测：cavity_re100（1024 单元）x1 → 8192 单元，体积全正且相等（1.22e−6），solver 能跑；`tools/check_amr.py` 加入 run_all_checks（全套 6 脚本全 PASS）。限制：仅全六面体、不支持 cyclic/AMI；**未做局部加密/悬挂界面/动态 AMR**（下一步）。
 
+
+**AMR 第二步：局部（选择性）加密（2026-12-25）**：`fvmcfd refine` 支持按准则只加密部分单元：`--box x0 x1 y0 y1 z0 z1`（cell 中心在盒子内）和/或 `--field U --threshold <v>`（|field| ≥ v，仅 levels 1）。未加密单元保留父面；加密单元与未加密单元之间形成**悬挂界面**（加密侧 4 个子面 owner=子单元、neighbour=未加密单元），加密侧之间按顶点集去重匹配。验：cavity 左下 box（0..0.5）² → 2816 单元（=1024+7·256），体积两种尺寸（1.22e−6 / 9.77e−6）全正，solver 能跑；field 准则在 nozzle_gentle（|U|=1>0.5）→ 1280→10240 ✓；`check_amr.py` 扩到 uniform+selective 两项，全套 7 项 PASS。
+
 ## 3. 命令行
 
 ```

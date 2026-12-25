@@ -1,8 +1,5 @@
-﻿// fvmcfd — static uniform 2x refinement of an all-hex polyMesh (host code)
+﻿// fvmcfd — static 2x refinement of an all-hex polyMesh (host code): uniform and selective
 // language: C++17, host-only
-// Builds new points (parent vertices + edge midpoints + face centres + cell centres),
-// splits each hex cell into 8 child hexes, dedupes the shared sub-faces and writes
-// openfoam-style polyMesh + interpolated fields into a new case directory.
 #include "fvmcfd/amr.hpp"
 #include "fvmcfd/foam_io.hpp"
 
@@ -70,14 +67,14 @@ struct FaceRec {
 
 }  // namespace
 
-RefinedMesh refineUniform2x(const PolyMesh& m)
+RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
 {
     if (!m.faceShift.empty() || !m.faceRotAngle.empty() || !m.amiRowPtr.empty())
-        throw std::runtime_error("refineUniform2x: cyclic/AMI/rotated-face meshes are not supported");
+        throw std::runtime_error("refine: cyclic/AMI/rotated-face meshes are not supported");
     const int nC = m.nCells;
-    if (nC <= 0) throw std::runtime_error("refineUniform2x: empty mesh");
+    if (nC <= 0) throw std::runtime_error("refine: empty mesh");
+    if (static_cast<int>(mark.size()) != nC) throw std::runtime_error("refine: mark size mismatch");
 
-    // cell -> faces
     std::vector<std::vector<int>> cellFaces(static_cast<size_t>(nC));
     for (int f = 0; f < m.nFaces; ++f) {
         cellFaces[static_cast<size_t>(m.owner[f])].push_back(f);
@@ -89,6 +86,11 @@ RefinedMesh refineUniform2x(const PolyMesh& m)
         for (int f = P.startFace; f < P.startFace + P.nFaces; ++f)
             facePatch[static_cast<size_t>(f)] = static_cast<int>(pi);
     }
+
+    std::vector<int> childStart(static_cast<size_t>(nC + 1), 0);
+    for (int c = 0; c < nC; ++c) childStart[static_cast<size_t>(c + 1)] =
+        childStart[static_cast<size_t>(c)] + (mark[static_cast<size_t>(c)] ? 8 : 1);
+    const int nNew = childStart[static_cast<size_t>(nC)];
 
     std::vector<Vec3> pts = m.points;
     std::unordered_map<std::uint64_t, int> edgeMid;
@@ -117,20 +119,27 @@ RefinedMesh refineUniform2x(const PolyMesh& m)
         faceCentreId[static_cast<size_t>(f)] = id;
         return id;
     };
-    std::vector<int> cellCentreId(static_cast<size_t>(nC), -1);
 
     std::vector<FaceRec> outFaces;
     std::unordered_map<std::string, int> fdict;
-    std::vector<int> parentCell(static_cast<size_t>(8 * nC), -1);
+    std::vector<int> parentCell(static_cast<size_t>(nNew), -1);
     outFaces.reserve(static_cast<size_t>(8 * m.nFaces));
 
-    auto insertFace = [&](std::vector<int> vs, int ownerChild, int patch) {
+    auto pushFaceRec = [&](std::vector<int> vs, int ownerChild, int neighbour, int patch) {
+        FaceRec fr;
+        fr.verts = std::move(vs);
+        fr.owner = ownerChild;
+        fr.neighbour = neighbour;
+        fr.patch = patch;
+        outFaces.push_back(std::move(fr));
+    };
+    auto insertKeyed = [&](std::vector<int> vs, int ownerChild, int patch) {
         const std::string key = faceKey(vs);
         auto it = fdict.find(key);
         if (it != fdict.end()) {
             FaceRec& fr = outFaces[static_cast<size_t>(it->second)];
             if (fr.neighbour >= 0 || fr.owner == ownerChild)
-                throw std::runtime_error("refineUniform2x: face matched more than twice");
+                throw std::runtime_error("refine: face matched more than twice");
             fr.neighbour = ownerChild;
             return;
         }
@@ -145,8 +154,27 @@ RefinedMesh refineUniform2x(const PolyMesh& m)
 
     for (int c = 0; c < nC; ++c) {
         const auto& cf = cellFaces[static_cast<size_t>(c)];
-        if (cf.size() != 6) throw std::runtime_error("refineUniform2x: cell is not a hexahedron");
-        // gather cell vertices & edges
+        if (!mark[static_cast<size_t>(c)]) {
+            const int me = childStart[static_cast<size_t>(c)];
+            parentCell[static_cast<size_t>(me)] = c;
+            // unchanged cell: keep parent faces unless the other side is refined
+            for (int f : cf) {
+                std::vector<int> vs;
+                for (int j = m.faceStart[f]; j < m.faceStart[f + 1]; ++j) vs.push_back(m.faceVerts[j]);
+                if (f < m.nInternalFaces) {
+                    const int own = m.owner[f], nei = m.neighbour[f];
+                    const int other = (own == c) ? nei : own;
+                    if (mark[static_cast<size_t>(other)]) continue;      // refined side generates the sub-faces
+                    if (c != own) continue;                              // insert once (from the owner)
+                    pushFaceRec(std::move(vs), me, childStart[static_cast<size_t>(nei)], -1);
+                } else {
+                    pushFaceRec(std::move(vs), me, -1, facePatch[static_cast<size_t>(f)]);
+                }
+            }
+            continue;
+        }
+        // ---------- refined cell ----------
+        if (cf.size() != 6) throw std::runtime_error("refine: cell is not a hexahedron");
         std::vector<int> cv;
         std::set<std::uint64_t> cellEdges;
         std::vector<std::vector<int>> faceVerts(6);
@@ -154,7 +182,7 @@ RefinedMesh refineUniform2x(const PolyMesh& m)
             const int f = cf[k];
             for (int j = m.faceStart[f]; j < m.faceStart[f + 1]; ++j)
                 faceVerts[k].push_back(m.faceVerts[j]);
-            if (faceVerts[k].size() != 4) throw std::runtime_error("refineUniform2x: cell face is not a quad");
+            if (faceVerts[k].size() != 4) throw std::runtime_error("refine: cell face is not a quad");
             for (int j = 0; j < 4; ++j) {
                 const int a = faceVerts[k][j], b = faceVerts[k][(j + 1) % 4];
                 cellEdges.insert(ekey(a, b));
@@ -163,84 +191,82 @@ RefinedMesh refineUniform2x(const PolyMesh& m)
         }
         std::sort(cv.begin(), cv.end());
         cv.erase(std::unique(cv.begin(), cv.end()), cv.end());
-        if (cv.size() != 8) throw std::runtime_error("refineUniform2x: cell does not have 8 vertices");
-        if (cellEdges.size() != 12) throw std::runtime_error("refineUniform2x: cell does not have 12 edges");
+        if (cv.size() != 8) throw std::runtime_error("refine: cell does not have 8 vertices");
+        if (cellEdges.size() != 12) throw std::runtime_error("refine: cell does not have 12 edges");
 
-        // cell centre point
-        {
-            Vec3 cc{0, 0, 0};
-            for (int v : cv) { cc.x += m.points[v].x; cc.y += m.points[v].y; cc.z += m.points[v].z; }
-            cc.x /= 8.0; cc.y /= 8.0; cc.z /= 8.0;
-            cellCentreId[static_cast<size_t>(c)] = static_cast<int>(pts.size());
-            pts.push_back(cc);
-        }
-        const int ccId = cellCentreId[static_cast<size_t>(c)];
+        Vec3 cc{0, 0, 0};
+        for (int v : cv) { cc.x += m.points[v].x; cc.y += m.points[v].y; cc.z += m.points[v].z; }
+        cc.x /= 8.0; cc.y /= 8.0; cc.z /= 8.0;
+        const int ccId = static_cast<int>(pts.size());
+        pts.push_back(cc);
+        const int cbase = childStart[static_cast<size_t>(c)];
 
-        // for each corner vertex of the cell: build its child
         for (size_t ci = 0; ci < cv.size(); ++ci) {
             const int v = cv[ci];
-            const int child = 8 * c + static_cast<int>(ci);
+            const int child = cbase + static_cast<int>(ci);
             parentCell[static_cast<size_t>(child)] = c;
 
-            // incident edges (global edge key → other endpoint)
-            std::vector<std::pair<int, int>> incEdges;   // (otherVertex, midPointId)
+            std::vector<std::pair<int, int>> incEdges;
             for (std::uint64_t ek : cellEdges) {
                 const int a = static_cast<int>(ek >> 32);
                 const int b = static_cast<int>(ek & 0xffffffffu);
                 if (a == v) incEdges.push_back({b, getEdgeMid(a, b)});
                 else if (b == v) incEdges.push_back({a, getEdgeMid(a, b)});
             }
-            if (incEdges.size() != 3) throw std::runtime_error("refineUniform2x: bad corner edges");
-            // incident faces (index in cf)
+            if (incEdges.size() != 3) throw std::runtime_error("refine: bad corner edges");
             std::vector<int> incFaces;
             for (size_t k = 0; k < cf.size(); ++k)
                 if (std::find(faceVerts[k].begin(), faceVerts[k].end(), v) != faceVerts[k].end())
                     incFaces.push_back(static_cast<int>(k));
-            if (incFaces.size() != 3) throw std::runtime_error("refineUniform2x: bad corner faces");
+            if (incFaces.size() != 3) throw std::runtime_error("refine: bad corner faces");
 
-            // child point ids: [v, m0,m1,m2, cF0,cF1,cF2, C]
             int mid[3] = {incEdges[0].second, incEdges[1].second, incEdges[2].second};
             int other[3] = {incEdges[0].first, incEdges[1].first, incEdges[2].first};
             int fcId[3];
-            for (int i = 0; i < 3; ++i)
-                fcId[i] = getFaceCentre(cf[static_cast<size_t>(incFaces[i])]);
-            // child centroid for outward orientation
+            for (int i = 0; i < 3; ++i) fcId[i] = getFaceCentre(cf[static_cast<size_t>(incFaces[i])]);
             Vec3 cen = pts[static_cast<size_t>(v)];
             for (int i = 0; i < 3; ++i) {
                 const Vec3& a = pts[static_cast<size_t>(mid[i])];
                 const Vec3& b = pts[static_cast<size_t>(fcId[i])];
                 cen.x += a.x + b.x; cen.y += a.y + b.y; cen.z += a.z + b.z;
             }
-            const Vec3& C = pts[static_cast<size_t>(ccId)];
-            cen.x += C.x; cen.y += C.y; cen.z += C.z;
+            cen.x += cc.x; cen.y += cc.y; cen.z += cc.z;
             cen.x /= 8.0; cen.y /= 8.0; cen.z /= 8.0;
 
-            auto addOriented = [&](std::vector<int> vs, int patch) {
+            auto addOriented = [&](std::vector<int> vs, int patch, int nbHint) {
                 Vec3 qc{0, 0, 0};
                 for (int x : vs) { qc.x += pts[x].x; qc.y += pts[x].y; qc.z += pts[x].z; }
                 qc.x /= vs.size(); qc.y /= vs.size(); qc.z /= vs.size();
                 const Vec3 n = faceNormal(pts, vs, qc);
                 const double dd = n.x * (qc.x - cen.x) + n.y * (qc.y - cen.y) + n.z * (qc.z - cen.z);
                 if (dd < 0.0) std::reverse(vs.begin(), vs.end());
-                insertFace(std::move(vs), child, patch);
+                if (nbHint >= 0) pushFaceRec(std::move(vs), child, nbHint, patch);
+                else insertKeyed(std::move(vs), child, patch);
             };
 
-            // quads on the 3 parent faces (each uses its two incident edges at v)
             for (int fi = 0; fi < 3; ++fi) {
                 const int k = incFaces[fi];
                 int eA = -1, eB = -1;
                 for (int ei = 0; ei < 3; ++ei) {
-                    const int ow = other[ei];
-                    if (std::find(faceVerts[k].begin(), faceVerts[k].end(), ow) != faceVerts[k].end()) {
+                    if (std::find(faceVerts[k].begin(), faceVerts[k].end(), other[ei]) != faceVerts[k].end()) {
                         if (eA < 0) eA = ei; else eB = ei;
                     }
                 }
-                if (eA < 0 || eB < 0) throw std::runtime_error("refineUniform2x: face/edge pairing failed");
+                if (eA < 0 || eB < 0) throw std::runtime_error("refine: face/edge pairing failed");
                 const int f = cf[k];
-                const int patch = (f >= m.nInternalFaces) ? facePatch[f] : -1;
-                addOriented({v, mid[eA], fcId[fi], mid[eB]}, patch);
+                if (f < m.nInternalFaces) {
+                    const int own = m.owner[f], nei = m.neighbour[f];
+                    const int otherCell = (own == c) ? nei : own;
+                    if (mark[static_cast<size_t>(otherCell)]) {
+                        addOriented({v, mid[eA], fcId[fi], mid[eB]}, -1, -1);   // matched with sibling side
+                    } else {
+                        // hanging interface: the refined child's quad has the unrefined cell as neighbour
+                        addOriented({v, mid[eA], fcId[fi], mid[eB]}, -1, childStart[static_cast<size_t>(otherCell)]);
+                    }
+                } else {
+                    addOriented({v, mid[eA], fcId[fi], mid[eB]}, facePatch[static_cast<size_t>(f)], -1);
+                }
             }
-            // 3 interior quads: per corner edge, the two cell faces containing that edge
             for (int ei = 0; ei < 3; ++ei) {
                 int fA = -1, fB = -1;
                 for (int fi = 0; fi < 3; ++fi) {
@@ -248,19 +274,24 @@ RefinedMesh refineUniform2x(const PolyMesh& m)
                     const bool has = std::find(faceVerts[k].begin(), faceVerts[k].end(), other[ei]) != faceVerts[k].end();
                     if (has) { if (fA < 0) fA = fi; else fB = fi; }
                 }
-                if (fA < 0 || fB < 0) throw std::runtime_error("refineUniform2x: edge/face pairing failed");
-                addOriented({mid[ei], fcId[fA], ccId, fcId[fB]}, -1);
+                if (fA < 0 || fB < 0) throw std::runtime_error("refine: edge/face pairing failed");
+                addOriented({mid[ei], fcId[fA], ccId, fcId[fB]}, -1, -1);
             }
         }
     }
 
-    // assemble new mesh: internal faces first (owner < neighbour), then boundary per patch
+    // unmatched keyed faces (should not happen)
+    for (const auto& kv : fdict) {
+        const FaceRec& fr = outFaces[static_cast<size_t>(kv.second)];
+        if (fr.neighbour < 0 && fr.patch < 0)
+            throw std::runtime_error("refine: unmatched internal sub-face");
+    }
+
     RefinedMesh out;
     out.parentCell = std::move(parentCell);
     PolyMesh& nm = out.mesh;
     nm.points = std::move(pts);
     nm.nPoints = static_cast<int>(nm.points.size());
-
     std::vector<FaceRec> internal, boundary;
     for (auto& fr : outFaces) {
         if (fr.neighbour >= 0) internal.push_back(std::move(fr));
@@ -272,7 +303,7 @@ RefinedMesh refineUniform2x(const PolyMesh& m)
             std::reverse(fr.verts.begin(), fr.verts.end());
         }
     }
-    nm.nCells = 8 * nC;
+    nm.nCells = nNew;
     nm.nInternalFaces = static_cast<int>(internal.size());
     nm.faceStart.clear(); nm.faceStart.reserve(internal.size() + boundary.size() + 1);
     nm.faceVerts.clear();
@@ -285,7 +316,6 @@ RefinedMesh refineUniform2x(const PolyMesh& m)
         nm.owner.push_back(fr.owner);
     };
     for (const auto& fr : internal) { pushFace(fr); nm.neighbour.push_back(fr.neighbour); }
-    // boundary grouped by patch in original patch order
     for (size_t pi = 0; pi < m.patches.size(); ++pi) {
         PolyMesh::Patch p = m.patches[pi];
         p.startFace = static_cast<int>(nm.owner.size());
@@ -298,9 +328,13 @@ RefinedMesh refineUniform2x(const PolyMesh& m)
         nm.patches.push_back(p);
     }
     nm.nFaces = static_cast<int>(nm.owner.size());
-    if (nm.nFaces != static_cast<int>(nm.faceStart.size() - 1))
-        throw std::runtime_error("refineUniform2x: faceStart mismatch");
     return out;
+}
+
+RefinedMesh refineUniform2x(const PolyMesh& m)
+{
+    std::vector<char> all(static_cast<size_t>(m.nCells), 1);
+    return refineSelected2x(m, all);
 }
 
 namespace {
@@ -366,7 +400,6 @@ void writePolyMeshDir(const std::filesystem::path& dir, const PolyMesh& m)
     }
 }
 
-// Rewrite one field file: internal values become the parent-cell value for each child.
 std::string rewriteField(const std::string& text, const std::vector<int>& parentCell, int nOldCells, int nComp)
 {
     const std::string::size_type ib = text.find("internalField");
@@ -397,11 +430,8 @@ std::string rewriteField(const std::string& text, const std::vector<int>& parent
         std::istringstream ss(sval);
         size_t idx = 0;
         double v;
-        while (ss >> v) {
-            if (idx < oldVals.size()) oldVals[idx++] = v;
-        }
+        while (ss >> v) { if (idx < oldVals.size()) oldVals[idx++] = v; }
     } else throw std::runtime_error("unknown internalField value form");
-    if (static_cast<size_t>(nComp * nOldCells) != oldVals.size()) throw std::runtime_error("internalField size mismatch");
 
     std::ostringstream o;
     o << head;
@@ -420,29 +450,10 @@ std::string rewriteField(const std::string& text, const std::vector<int>& parent
     return o.str();
 }
 
-}  // namespace
-
-void writeRefinedCase(const std::string& srcCase, const std::string& timeName,
-                      const std::string& outCase, int levels)
+void writeRefinedOutput(const std::string& srcCase, const std::string& timeName, const std::string& outCase,
+                        const PolyMesh& mesh, const std::vector<int>& parentCell, int nOldCells)
 {
     namespace fs = std::filesystem;
-    if (levels < 1) throw std::runtime_error("levels must be >= 1");
-    const FoamCase fc = readFoamCase(srcCase, timeName);
-
-    RefinedMesh rm;
-    rm.mesh = fc.mesh;
-    rm.parentCell.resize(static_cast<size_t>(rm.mesh.nCells));
-    for (int c = 0; c < rm.mesh.nCells; ++c) rm.parentCell[static_cast<size_t>(c)] = c;
-    for (int l = 0; l < levels; ++l) {
-        RefinedMesh one = refineUniform2x(rm.mesh);
-        // composed parent mapping
-        std::vector<int> np(one.parentCell.size());
-        for (size_t i = 0; i < np.size(); ++i)
-            np[i] = rm.parentCell[static_cast<size_t>(one.parentCell[i])];
-        one.parentCell = std::move(np);
-        rm = std::move(one);
-    }
-
     const fs::path src(srcCase), dst(outCase);
     fs::create_directories(dst);
     std::error_code ec;
@@ -455,9 +466,7 @@ void writeRefinedCase(const std::string& srcCase, const std::string& timeName,
             if (e.is_regular_file()) fs::copy_file(e.path(), d / e.path().filename(), fs::copy_options::overwrite_existing, ec);
         }
     }
-    writePolyMeshDir(dst / "constant" / "polyMesh", rm.mesh);
-
-    // time dir fields: rewrite internals
+    writePolyMeshDir(dst / "constant" / "polyMesh", mesh);
     const fs::path ts = src / timeName;
     if (fs::exists(ts, ec)) {
         const fs::path td = dst / timeName;
@@ -465,12 +474,105 @@ void writeRefinedCase(const std::string& srcCase, const std::string& timeName,
         for (const auto& e : fs::directory_iterator(ts, ec)) {
             if (!e.is_regular_file()) continue;
             const std::string txt = readFile(e.path());
-            const bool isVec = txt.find("volVectorField") != std::string::npos || txt.find("volVector") != std::string::npos;
-            const std::string outTxt = rewriteField(txt, rm.parentCell, fc.mesh.nCells, isVec ? 3 : 1);
+            const bool isVec = txt.find("volVectorField") != std::string::npos;
+            const std::string outTxt = rewriteField(txt, parentCell, nOldCells, isVec ? 3 : 1);
             std::ofstream f(td / e.path().filename(), std::ios::binary | std::ios::trunc);
             f << outTxt;
         }
     }
+}
+
+std::vector<Vec3> cellCentres(const PolyMesh& m)
+{
+    std::vector<Vec3> c(static_cast<size_t>(m.nCells), Vec3{0, 0, 0});
+    std::vector<int> cnt(static_cast<size_t>(m.nCells), 0);
+    for (int f = 0; f < m.nFaces; ++f) {
+        const Vec3 fc = faceCentreOf(m, f);
+        const int o = m.owner[f];
+        c[static_cast<size_t>(o)].x += fc.x; c[static_cast<size_t>(o)].y += fc.y; c[static_cast<size_t>(o)].z += fc.z;
+        ++cnt[static_cast<size_t>(o)];
+        if (f < m.nInternalFaces) {
+            const int n = m.neighbour[f];
+            c[static_cast<size_t>(n)].x += fc.x; c[static_cast<size_t>(n)].y += fc.y; c[static_cast<size_t>(n)].z += fc.z;
+            ++cnt[static_cast<size_t>(n)];
+        }
+    }
+    for (int i = 0; i < m.nCells; ++i) {
+        const double inv = cnt[static_cast<size_t>(i)] > 0 ? 1.0 / cnt[static_cast<size_t>(i)] : 0.0;
+        c[static_cast<size_t>(i)].x *= inv; c[static_cast<size_t>(i)].y *= inv; c[static_cast<size_t>(i)].z *= inv;
+    }
+    return c;
+}
+
+}  // namespace
+
+void writeRefinedCaseSelected(const std::string& srcCase, const std::string& timeName,
+                              const std::string& outCase, int levels, const RefineCriteria& crit)
+{
+    if (levels < 1) throw std::runtime_error("levels must be >= 1");
+    const FoamCase fc = readFoamCase(srcCase, timeName);
+    const int nOld = fc.mesh.nCells;
+
+    // optional field criterion (level 0 values)
+    std::vector<double> critVal;
+    if (!crit.field.empty()) {
+        const FieldData* fd = nullptr;
+        if (crit.field == "U") fd = &fc.U;
+        else if (crit.field == "p") fd = &fc.p;
+        else if (crit.field == "T") fd = &fc.T;
+        else if (crit.field == "k") fd = &fc.k;
+        else if (crit.field == "omega") fd = &fc.omega;
+        else if (crit.field == "nut") fd = &fc.nut;
+        if (!fd || !fd->present) throw std::runtime_error("refine: field '" + crit.field + "' not present");
+        critVal.resize(static_cast<size_t>(nOld));
+        for (int c = 0; c < nOld; ++c) {
+            double v = 0.0;
+            if (fd->nComp == 3) {
+                const double a = fd->internal[static_cast<size_t>(c * 3)], b = fd->internal[static_cast<size_t>(c * 3 + 1)],
+                             e = fd->internal[static_cast<size_t>(c * 3 + 2)];
+                v = std::sqrt(a * a + b * b + e * e);
+            } else v = std::fabs(fd->internal[static_cast<size_t>(c)]);
+            critVal[static_cast<size_t>(c)] = v;
+        }
+        if (levels > 1) throw std::runtime_error("refine: --field criterion supports only --levels 1");
+    }
+
+    PolyMesh cur = fc.mesh;
+    std::vector<int> parentMap(static_cast<size_t>(nOld));
+    for (int c = 0; c < nOld; ++c) parentMap[static_cast<size_t>(c)] = c;
+    for (int l = 0; l < levels; ++l) {
+        const std::vector<Vec3> cc = cellCentres(cur);
+        std::vector<char> mark(static_cast<size_t>(cur.nCells), 0);
+        const bool uniform = !crit.useBox && crit.field.empty();
+        int nMarked = 0;
+        for (int c = 0; c < cur.nCells; ++c) {
+            bool hit = uniform;
+            if (crit.useBox) {
+                const Vec3& p = cc[static_cast<size_t>(c)];
+                hit = (p.x >= crit.bmin[0] && p.x <= crit.bmax[0] && p.y >= crit.bmin[1] && p.y <= crit.bmax[1] &&
+                       p.z >= crit.bmin[2] && p.z <= crit.bmax[2]);
+            }
+            if (!hit && !crit.field.empty() && l == 0)
+                hit = critVal[static_cast<size_t>(parentMap[static_cast<size_t>(c)])] >= crit.threshold;
+            mark[static_cast<size_t>(c)] = hit ? 1 : 0;
+            if (hit) ++nMarked;
+        }
+        if (nMarked == 0 && l == 0) throw std::runtime_error("refine: criteria marked no cells");
+        RefinedMesh one = refineSelected2x(cur, mark);
+        std::vector<int> np(one.parentCell.size());
+        for (size_t i = 0; i < np.size(); ++i)
+            np[i] = parentMap[static_cast<size_t>(one.parentCell[i])];
+        parentMap = std::move(np);
+        cur = std::move(one.mesh);
+    }
+    writeRefinedOutput(srcCase, timeName, outCase, cur, parentMap, nOld);
+}
+
+void writeRefinedCase(const std::string& srcCase, const std::string& timeName,
+                      const std::string& outCase, int levels)
+{
+    RefineCriteria crit;
+    writeRefinedCaseSelected(srcCase, timeName, outCase, levels, crit);
 }
 
 }  // namespace fvmcfd
