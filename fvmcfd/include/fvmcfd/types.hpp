@@ -138,6 +138,10 @@ struct MotionSettings {
     bool displacementLaplacian = false;   // same input fields as inverseDistance
     std::vector<std::string> idMovingPatches;
     std::vector<std::string> dlFreePatches;   // displacementLaplacian: zeroGradient (Neumann) patches
+    // displacementLaplacian: optional per-patch displacement tables (override the shared table)
+    std::vector<std::string> dlPatchTableNames;
+    std::vector<std::vector<double>> dlPatchTableTimes;
+    std::vector<std::vector<double>> dlPatchTableVals;   // 3 comps per time entry
     std::vector<double> idTimes;
     std::vector<double> idVals;   // 3 components per time entry
 };

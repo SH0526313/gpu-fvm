@@ -80,7 +80,24 @@ def main():
         md5 = max(abs(a - b) for a, b in zip(p5, p4))
         good5 = finite5 and md5 > 0.02
         print(("PASS" if good5 else "FAIL"), "dlap_cavity freePatches (Neumann) 20 steps: finite=%s max|dp| vs dlap fixed=%.4g" % (finite5, md5))
-        sys.exit(0 if (ok and good3 and good4 and good5) else 1)
+        # displacementLaplacian with per-patch displacement tables (patchTables)
+        tcase = os.path.join(td, "dlap_ptab")
+        shutil.copytree(os.path.join(root, "cases", "dlap_cavity"), tcase)
+        dmd2 = os.path.join(tcase, "constant", "dynamicMeshDict")
+        txt2 = open(dmd2).read()
+        txt2 = txt2.replace("movingPatches ( movingWall );", "movingPatches ( movingWall fixedWalls );")
+        txt2 = txt2.replace("displacement table ((0 (0 0 0)) (0.1 (0 0.02 0)));",
+                            "displacement table ((0 (0 0 0)) (0.1 (0 0.02 0)));\n    patchTables\n    {\n        fixedWalls { table ((0 (0 0 0)) (0.1 (0.01 0 0))); }\n    }")
+        open(dmd2, "w").write(txt2)
+        d6 = run(exe, tcase, 20, os.path.join(td, "dlapptab"))
+        p6 = last_p(d6)
+        if not p6 or len(p6) != len(p2):
+            print("FAIL dlap_ptab: field read failed"); sys.exit(1)
+        finite6 = all(math.isfinite(x) for x in p6)
+        md6 = max(abs(a - b) for a, b in zip(p6, p4))
+        good6 = finite6 and md6 > 0.01
+        print(("PASS" if good6 else "FAIL"), "dlap_cavity per-patch tables 20 steps: finite=%s max|dp| vs dlap shared=%.4g" % (finite6, md6))
+        sys.exit(0 if (ok and good3 and good4 and good5 and good6) else 1)
 
 if __name__ == "__main__":
     main()

@@ -2080,6 +2080,42 @@ void read_motion_settings(FoamCase& c, const std::string& constant_dir)
             c.motion.idMovingPatches = node_word_list(*mp, path);
             const DictNode* fp = find_exact(n.sub, "freePatches");
             if (fp) c.motion.dlFreePatches = node_word_list(*fp, path);
+            const DictNode* pt = find_exact(n.sub, "patchTables");
+            if (pt) {
+                for (const DictNode& pn : pt->sub) {
+                    if (!pn.isDict) continue;
+                    const DictNode* tb = find_exact(pn.sub, "table");
+                    std::vector<double> tt, tv;
+                    if (tb) {
+                        const auto& tk = tb->toks;
+                        size_t i = 0;
+                        if (i < tk.size() && tk[i] == "table") ++i;
+                        while (i < tk.size() && tk[i] != "(") ++i;
+                        ++i;
+                        bool ok = true;
+                        try {
+                            while (i < tk.size() && tk[i] == "(") {
+                                ++i;
+                                const double t0 = std::stod(tk[i++]);
+                                if (!tt.empty() && t0 <= tt.back()) { ok = false; break; }
+                                if (i >= tk.size() || tk[i] != "(") { ok = false; break; }
+                                ++i;
+                                const double vx = std::stod(tk[i++]);
+                                const double vy = std::stod(tk[i++]);
+                                const double vz = std::stod(tk[i++]);
+                                if (i < tk.size() && tk[i] == ")") ++i;
+                                tt.push_back(t0); tv.push_back(vx); tv.push_back(vy); tv.push_back(vz);
+                                if (i < tk.size() && tk[i] == ")") ++i;
+                                while (i < tk.size() && tk[i] == ",") ++i;
+                            }
+                        } catch (...) { ok = false; }
+                        if (!ok || tt.empty()) fail(path, "displacementLaplacian patchTables." + pn.key + ": bad table");
+                    } else fail(path, "displacementLaplacian patchTables." + pn.key + ": missing table");
+                    c.motion.dlPatchTableNames.push_back(pn.key);
+                    c.motion.dlPatchTableTimes.push_back(tt);
+                    c.motion.dlPatchTableVals.push_back(tv);
+                }
+            }
             const DictNode* disp = find_exact(n.sub, "displacement");
             if (!disp) fail(path, "displacementLaplacian: missing displacement");
             const auto& tk = disp->toks;

@@ -375,6 +375,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **displacementLaplacian freePatches（2026-12-25）**：`dynamicMeshDict` 的 displacementLaplacian 子字典新增 `freePatches ( ... )`：这些 patch 的位移边界从 fixedValue 0 改为 **zeroGradient（Neumann）**（内部 `dlBcKind_` 新增 kind 3，`dlVf_=0`）。测：`dlap_cavity` 加 `freePatches ( fixedWalls );` 20 步 finite，p maxdiff .55 vs 原 dlap（motion 方案不同）；`check_deform.py` 增该项（现 4 项 PASS），全套 check PASS。
 
+
+**displacementLaplacian per-patch 位移表（2026-12-25）**：`patchTables { <patch> { table ((t (vx vy vz)) ...); } }` 子字典——给某个 moving patch 单独指定位移表（覆盖共享 `displacement` 表）；解析入 `MotionSettings::dlPatchTableNames/Times/Vals`；solver 用 `dlBfTab_`（bf→表索引），`displacementLaplacianTo` 里每表在 t 插值。测：dlap_cavity `movingPatches ( movingWall fixedWalls )` + fixedWalls 独表 (0.01,0,0) → 20 步 finite，vs 共享表 dlap maxdiff 0.0423；check_deform 之 5 项 PASS，全套 PASS。
+
 ## 3. 命令行
 
 ```

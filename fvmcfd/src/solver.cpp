@@ -547,6 +547,7 @@ private:
     DBuf<float> cfPreX_, cfPreY_, cfPreZ_;
     bool dispLaplaceMotion_ = false;
     std::vector<char> dlBcKind_;          // per boundary face: 0 empty, 1 fixed zero, 2 moving patch
+    std::vector<int> dlBfTab_;            // per boundary face: per-patch displacement table index (-1 = shared)
     std::vector<float> dlVf_, dlRef_;
     DBuf<float> dlVfD_, dlRefD_, dispTmp_;
     std::vector<double> dlsDisp_;         // 3*nCells cell displacement (host)
@@ -1041,6 +1042,16 @@ Simulation::Simulation(const FoamCase& fc, const RunOptions& opt)
                     if (mm.patches[pi].name == mn) { pid = static_cast<int>(pi); break; }
                 if (pid < 0) throw std::runtime_error("displacementLaplacian: moving patch '" + mn + "' not found");
                 moveIds.push_back(pid);
+            }
+            dlBfTab_.assign(static_cast<size_t>(nFaces_ - nInt_), -1);
+            for (size_t pi = 0; pi < mm.patches.size(); ++pi) {
+                int tidx = -1;
+                for (size_t ti = 0; ti < fc.motion.dlPatchTableNames.size(); ++ti)
+                    if (fc.motion.dlPatchTableNames[ti] == mm.patches[pi].name) tidx = static_cast<int>(ti);
+                if (tidx < 0) continue;
+                const auto& P = mm.patches[pi];
+                for (int f = P.startFace; f < P.startFace + P.nFaces; ++f)
+                    dlBfTab_[static_cast<size_t>(f - nInt_)] = tidx;
             }
             std::vector<std::string> freeNames = fc.motion.dlFreePatches;
             for (size_t pi = 0; pi < mm.patches.size(); ++pi) {
@@ -1616,10 +1627,38 @@ void Simulation::displacementLaplacianTo(double t)
             }
         }
     }
+    // per-patch displacement tables (optional): evaluate each at time t
+    std::vector<double> tabDv;
+    {
+        const size_t ntab = fc_.motion.dlPatchTableTimes.size();
+        tabDv.assign(3 * ntab, 0.0);
+        for (size_t ti = 0; ti < ntab; ++ti) {
+            const auto& tt = fc_.motion.dlPatchTableTimes[ti];
+            const auto& tv = fc_.motion.dlPatchTableVals[ti];
+            const size_t m = tt.size();
+            if (m == 0) continue;
+            double d3[3] = {0, 0, 0};
+            if (t <= tt[0]) { for (int c = 0; c < 3; ++c) d3[c] = tv[static_cast<size_t>(c)]; }
+            else if (t >= tt[m - 1]) { for (int c = 0; c < 3; ++c) d3[c] = tv[(m - 1) * 3 + static_cast<size_t>(c)]; }
+            else {
+                size_t k = 0;
+                while (k + 1 < m && tt[k + 1] < t) ++k;
+                const double a = (t - tt[k]) / std::max(tt[k + 1] - tt[k], 1e-30);
+                for (int c = 0; c < 3; ++c) {
+                    const double v0 = tv[k * 3 + static_cast<size_t>(c)], v1 = tv[(k + 1) * 3 + static_cast<size_t>(c)];
+                    d3[c] = v0 + a * (v1 - v0);
+                }
+            }
+            for (int c = 0; c < 3; ++c) tabDv[ti * 3 + static_cast<size_t>(c)] = d3[c];
+        }
+    }
     // solve laplacian(1, disp_comp) = 0 with Dirichlet moving-patch value / fixed zero elsewhere
     for (int comp = 0; comp < 3; ++comp) {
-        for (size_t bf = 0; bf < dlBcKind_.size(); ++bf)
-            dlRef_[bf] = (dlBcKind_[bf] == 2) ? static_cast<float>(dv[comp]) : 0.0f;
+        for (size_t bf = 0; bf < dlBcKind_.size(); ++bf) {
+            if (dlBcKind_[bf] != 2) { dlRef_[bf] = 0.0f; continue; }
+            const int ti = (bf < dlBfTab_.size()) ? dlBfTab_[bf] : -1;
+            dlRef_[bf] = static_cast<float>(ti >= 0 ? tabDv[static_cast<size_t>(ti * 3 + comp)] : dv[comp]);
+        }
         dlRefD_.up(dlRef_);
         launch_disp_laplace_assemble(G_, dlVfD_.p, dlRefD_.p, pDiag_.p, pUpper_.p, pLower_.p, pRhs_.p);
         launch_fill(dispTmp_.p, 0.0f, nCells_);
