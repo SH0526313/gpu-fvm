@@ -93,7 +93,23 @@ def main():
         print(("PASS" if ok_sel else "FAIL"),
               "amr selective box cavity (0..0.5)^2: nCells=%d (expect 2816) vol[%.3g, %.3g] sizes=2 solver_ran"
               % (nsel, sel_vols[0] if sel_vols else 0, sel_vols[1] if sel_vols else 0))
-        sys.exit(0 if (ok_vol and ran and ok_sel) else 1)
+        # multi-level box (levels=2): box cells refined twice (cavity 1024 -> 17152)
+        mlout = os.path.join(td, "sel2")
+        r5 = subprocess.run([exe, "refine", "--case", case, "--out-case", mlout,
+                             "--box", "0", "0.5", "0", "0.5", "-1", "1", "--levels", "2"],
+                            capture_output=True, text=True)
+        ok_ml = False; nml = 0
+        if r5.returncode == 0:
+            pm3 = os.path.join(mlout, "constant", "polyMesh")
+            own3 = [int(x) for x in read_list(os.path.join(pm3, "owner")).split()]
+            nml = max(own3) + 1
+            r6 = subprocess.run([exe, "run", "--case", mlout, "--steps", "3",
+                                 "--out", os.path.join(td, "ml.json"), "--quiet"],
+                                capture_output=True, text=True)
+            ok_ml = (nml == 17152 and r6.returncode == 0)
+        print(("PASS" if ok_ml else "FAIL"),
+              "amr multi-level box cavity levels=2: nCells=%d (expect 17152) solver_ran" % nml)
+        sys.exit(0 if (ok_vol and ran and ok_sel and ok_ml) else 1)
 
 if __name__ == "__main__":
     main()

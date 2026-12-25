@@ -534,7 +534,6 @@ void writeRefinedCaseSelected(const std::string& srcCase, const std::string& tim
             } else v = std::fabs(fd->internal[static_cast<size_t>(c)]);
             critVal[static_cast<size_t>(c)] = v;
         }
-        if (levels > 1) throw std::runtime_error("refine: --field criterion supports only --levels 1");
     }
 
     PolyMesh cur = fc.mesh;
@@ -552,7 +551,7 @@ void writeRefinedCaseSelected(const std::string& srcCase, const std::string& tim
                 hit = (p.x >= crit.bmin[0] && p.x <= crit.bmax[0] && p.y >= crit.bmin[1] && p.y <= crit.bmax[1] &&
                        p.z >= crit.bmin[2] && p.z <= crit.bmax[2]);
             }
-            if (!hit && !crit.field.empty() && l == 0)
+            if (!hit && !crit.field.empty())
                 hit = critVal[static_cast<size_t>(parentMap[static_cast<size_t>(c)])] >= crit.threshold;
             mark[static_cast<size_t>(c)] = hit ? 1 : 0;
             if (hit) ++nMarked;

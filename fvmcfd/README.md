@@ -354,6 +354,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **AMR 第二步：局部（选择性）加密（2026-12-25）**：`fvmcfd refine` 支持按准则只加密部分单元：`--box x0 x1 y0 y1 z0 z1`（cell 中心在盒子内）和/或 `--field U --threshold <v>`（|field| ≥ v，仅 levels 1）。未加密单元保留父面；加密单元与未加密单元之间形成**悬挂界面**（加密侧 4 个子面 owner=子单元、neighbour=未加密单元），加密侧之间按顶点集去重匹配。验：cavity 左下 box（0..0.5）² → 2816 单元（=1024+7·256），体积两种尺寸（1.22e−6 / 9.77e−6）全正，solver 能跑；field 准则在 nozzle_gentle（|U|=1>0.5）→ 1280→10240 ✓；`check_amr.py` 扩到 uniform+selective 两项，全套 7 项 PASS。
 
+
+**AMR 第三步：多级选择性加密（2026-12-25）**：`--field` 准则现已支持 `--levels > 1`（每级用 parentMap 回溯原场值判断）；box 多级也验证：cavity 下半 box levels=2 → 17152 单元、solver 5 步能跑（2:1/4:1 悬挂界面由通用顶点集匹配自然处理）；nozzle_gentle `--field U --threshold 0.5 --levels 2` → 81920 单元。`check_amr.py` 现含 3 项（uniform/selective/multi-level）全 PASS。
+
 ## 3. 命令行
 
 ```
