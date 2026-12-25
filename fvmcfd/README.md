@@ -423,6 +423,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 *能量方程第六次尝试（2026-12-25）*：守恒 T + rho*alpha 扩散 + 瞬态系数改用滞后 rhoOld：dt=1e-3 finite，dt=2e-4 仍 NaN，已回退。六次尝试结论一致：守恒 T 在 dt=2e-4 下不稳；下一步需把 T 方程的隐式耦合（rho(T)、psi(T)）按 OF fluid 的 thermo.correct 顺序搬，或借 OF 的 T 场做单元级逐项 A/B。
 
+
+*可压缩能量方程打通（2026-12-25）*：守恒标量 ddt(rho,φ)+div(phi,φ)（k_scalar_assemble 加 rho/rhoOld）；T 扩散系数 rho*alpha（alphaCell_=alphaT*rhoThermo_，alphaB_=alphaT*rhof_b）；关键一步——T 解完后立刻 launch_thermo_rho+launch_face_rho（对齐 OF fluid 的 thermo_.correct()，rho/psi 跟随 T）。效果：nozzle_hot dt=2e-4 与 dt=1e-3 100 步均为 finite（前六次尝试都挂在 dt=2e-4）；T 范围 [864.7, 993.8]（OF fluid 参照 [794, 997]），不再是 154K 过冷却；check_transonic gentle 23.705（OF 23.70）、hot max_M 1.878、comp_duct 4e-6，全套 check PASS。
+
 ## 3. 命令行
 
 ```

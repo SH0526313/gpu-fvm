@@ -192,7 +192,8 @@ void launch_scalar_assemble(const GpuGeom& G, const GpuS& S, const float* phi,
                             const float* gradPhi, const float* diffCell, const float* nutB,
                             const float* srcExplicit, const float* sinkImplicit,
                             float dt, int backward, float relax, int steady,
-                            float* diag, float* upper, float* lower, float* rhs);
+                            float* diag, float* upper, float* lower, float* rhs,
+                            const float* rho, const float* rhoOld);
 
 void launch_les_smagorinsky(const GpuGeom& G, const float* gradU, const float* lesDelta,
                             float cs, float* nut);

@@ -912,7 +912,7 @@ __global__ void k_scalar_assemble(GpuGeom G, GpuS S, const float* phi,
                                   const float* gradPhi, const float* diffCell,
                                   const float* srcExplicit, const float* sinkImplicit,
                                   float dt, int backward, float relax, int steady,
-                                  float* diag, float* upper, float* lower, float* rhs)
+                                  float* diag, float* upper, float* lower, float* rhs, const float* rho, const float* rhoOld)
 {
     const long long P = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (P >= G.nCells) return;
@@ -922,12 +922,15 @@ __global__ void k_scalar_assemble(GpuGeom G, GpuS S, const float* phi,
     float d = 0.0f, r = V * srcExplicit[P];
     d += V * sinkImplicit[P];
     if (!steady) {
+        // conservative ddt(rho, phi) when rho is passed (compressible transport)
+        const float rP = rho ? rho[P] : 1.0f;
+        const float rOld = rhoOld ? rhoOld[P] : rP;
         if (!backward) {
-            d += V * invdt;
-            r += V * invdt * S.old[P];
+            d += rP * V * invdt;
+            r += rOld * V * invdt * S.old[P];
         } else {
-            d += 1.5f * V * invdt;
-            r += V * invdt * (2.0f * S.old[P] - 0.5f * S.old2[P]);
+            d += 1.5f * rP * V * invdt;
+            r += V * invdt * (2.0f * rOld * S.old[P] - 0.5f * rOld * S.old2[P]);
         }
     }
     for (int idx = G.cfStart[P]; idx < G.cfStart[P + 1]; ++idx) {
@@ -1699,12 +1702,13 @@ void launch_scalar_assemble(const GpuGeom& G, const GpuS& S, const float* phi,
                             const float* gradPhi, const float* diffCell, const float* nutB,
                             const float* srcExplicit, const float* sinkImplicit,
                             float dt, int backward, float relax, int steady,
-                            float* diag, float* upper, float* lower, float* rhs)
+                            float* diag, float* upper, float* lower, float* rhs,
+                            const float* rho, const float* rhoOld)
 {
     (void)nutB;
     k_scalar_assemble<<<gridFor(G.nCells), kBlock>>>(G, S, phi, gradPhi, diffCell,
                                                      srcExplicit, sinkImplicit, dt, backward, relax, steady,
-                                                     diag, upper, lower, rhs);
+                                                     diag, upper, lower, rhs, rho, rhoOld);
 }
 
 void launch_les_smagorinsky(const GpuGeom& G, const float* gradU, const float* lesDelta,

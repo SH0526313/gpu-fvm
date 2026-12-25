@@ -2420,9 +2420,10 @@ void Simulation::turbulenceCorrect(bool finalOuter)
         // 3. omega equation
         launch_nu_plus_nut(alphaOmega_.p, nut_.p, static_cast<float>(nu_), diffCell_.p, nCells_);
         GpuS sOm = gpuS(om_, omo_, omo2_, omb_, vfOm_, refOm_);
-        launch_scalar_assemble(G_, sOm, comp_ ? phiVol_.p : phi_.p, gOm_.p, diffCell_.p, nutB_.p, srcOm_.p, sinkOm_.p,
+        launch_scalar_assemble(G_, sOm, phi_.p, gOm_.p, diffCell_.p, nutB_.p, srcOm_.p, sinkOm_.p,
                                dt, backward_, steady_ ? relaxOme_ : 1.0f,
-                               steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
+                               steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p,
+                               comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr);
         launch_pin_omega_cells(G_, omWallCell_.p, k_.p, static_cast<float>(nu_),
                                scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
         { LduSolveResult rOm = ldu_->bicgstab(scView_, om_.p, scRhs_.p, prm); lastOmResid_ = rOm.initialResidual; }
@@ -2434,9 +2435,10 @@ void Simulation::turbulenceCorrect(bool finalOuter)
         launch_k_sources(G_, k_.p, om_.p, gbyNu_.p, nut_.p, divU_.p, srcK_.p, sinkK_.p);
         launch_nu_plus_nut(alphaK_.p, nut_.p, static_cast<float>(nu_), diffCell_.p, nCells_);
         GpuS sK = gpuS(k_, ko_, ko2_, kb_, vfK_, refK_);
-        launch_scalar_assemble(G_, sK, comp_ ? phiVol_.p : phi_.p, gK_.p, diffCell_.p, nutB_.p, srcK_.p, sinkK_.p,
+        launch_scalar_assemble(G_, sK, phi_.p, gK_.p, diffCell_.p, nutB_.p, srcK_.p, sinkK_.p,
                                dt, backward_, steady_ ? relaxKe_ : 1.0f,
-                               steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
+                               steady_ ? 1 : 0, scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p,
+                               comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr);
         { LduSolveResult rK = ldu_->bicgstab(scView_, k_.p, scRhs_.p, prm); lastKResid_ = rK.initialResidual; }
         launch_sst_bounds(G_, k_.p, om_.p, static_cast<float>(nu_), 1e-15f);
         applyBcScalar(bcK_, inK_, k_, kb_, vfK_, refK_, phi_);
@@ -3380,6 +3382,13 @@ void Simulation::run()
             }
         }
 
+        if (haveT_ && comp_) {
+            // conservative enthalpy form: diffusion flux is rho*alpha (mass diffusivity)
+            launch_fill(alphaCell_.p, static_cast<float>(fc_.alphaT), nCells_);
+            launch_mul_arr(nCells_, alphaCell_.p, rhoThermo_.p, alphaCell_.p);
+            launch_fill(alphaB_.p, static_cast<float>(fc_.alphaT), nBF_);
+            launch_mul_arr(nBF_, alphaB_.p, rhof_.p + nInt_, alphaB_.p);
+        }
         if (haveT_) {
             applyBcScalar(bcT_, inT_, T_, Tb_, vfT_, refT_, phi_);
             launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
@@ -3389,17 +3398,26 @@ void Simulation::run()
                 launch_pressure_work(G_, p_.p, pOld_.p, static_cast<float>(dt_), steady_ ? 1 : 0,
                                      gP_.p, Ux_.p, Uy_.p, Uz_.p, rhoThermo_.p,
                                      static_cast<float>(fc_.Cp > 0.0 ? fc_.Cp : 1004.5), srcT_.p);
+                // conservative enthalpy form: ddt(rho*T)+div(phi*T) -> source (Dp/Dt)/cp
+                launch_mul_arr(nCells_, srcT_.p, rhoThermo_.p, srcT_.p);
             }
             LduSolverParams prmT;
             prmT.maxIter = opt_.maxIterTurb;
             prmT.tolerance = opt_.absTol;
             prmT.relTol = turbRelTol_;
-            launch_scalar_assemble(G_, sT, comp_ ? phiVol_.p : phi_.p, gT_.p, alphaCell_.p, alphaB_.p, srcT_.p, sinkT_.p,
+            launch_scalar_assemble(G_, sT, phi_.p, gT_.p, alphaCell_.p, alphaB_.p, srcT_.p, sinkT_.p,
                                    static_cast<float>(dt_), backward_, steady_ ? relaxUe_ : 1.0f, steady_ ? 1 : 0,
-                                   scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p);
+                                   scDiag_.p, scUpper_.p, scLower_.p, scRhs_.p,
+                                   comp_ ? rhoThermo_.p : nullptr, comp_ ? rhoOld_.p : nullptr);
             { LduSolveResult rT = ldu_->bicgstab(scView_, T_.p, scRhs_.p, prmT); lastTResid_ = rT.initialResidual; }
             applyBcScalar(bcT_, inT_, T_, Tb_, vfT_, refT_, phi_);
             launch_grad_scalar(G_, T_.p, Tb_.p, gT_.p);
+            if (comp_) {
+                // OF fluid: thermo_.correct() right after the energy solve -> rho, psi follow T
+                launch_thermo_rho(G_, p_.p, T_.p, static_cast<float>(fc_.pAbs), static_cast<float>(fc_.Rgas),
+                                  rhoThermo_.p, 1.0f);
+                launch_face_rho(G_, rhoThermo_.p, rhof_.p);
+            }
         }
 
         // --- robustness: non-finite detection + rollback (FVMCFD_ROLLBACK=1) ---
