@@ -381,6 +381,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **高声学 CFL 边界探测（2026-12-25）**：nozzle_hot 下 dt=5e−4（CFL_a≈4.2）、dt=7e−4 跑 100 步均 NaN；dt=2e−4（CFL_a≈1.7）跑到 1000 步 finite；OF 在 CFL_a≈8.4 稳。→ 我们稳定性上限在 CFL_a 1.7–4.2 之间，说明仍有一个显式声学项，未定位。另核实 OF `LimitedScheme` 对非耦合边界 limiter=1（即边界 upwind）——与我们一致，transonic 边界处理无差可改。
 
+
+**acoustic-CFL 定位实验（2026-12-25）**：把 nozzle_hot 的 transonic 关掉（hot_notr3）后 dt=1e−3 与 5e−4 仍 100 步 NaN → 高声学 CFL 极限不是 transonic 项引起；是非定常可压缩 PIMPLE 里的某个显式项（待逐项 A/B：comp ddtCorr、pSrc、HbyA/U 修正、vanAlbada 权重）。
+
 ## 3. 命令行
 
 ```
