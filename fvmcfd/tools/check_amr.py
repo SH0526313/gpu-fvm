@@ -134,7 +134,19 @@ def main():
                     ok_tf = (ntf == 8192 and r9.returncode == 0)
         print(("PASS" if ok_tf else "FAIL"),
               "amr refine from solver-written time dir (nonuniform BC values): nCells=%d (expect 8192) solver_ran" % ntf)
-        sys.exit(0 if (ok_vol and ran and ok_sel and ok_ml and ok_tf) else 1)
+        # multi-cycle selective driver (2 cycles, field p threshold): cells grow each cycle
+        ok_mc = False
+        mdir = os.path.join(td, "amrdrive")
+        rmc = subprocess.run([sys.executable, os.path.join(root, "tools", "amr_drive.py"), "--exe", exe,
+                              "--case", os.path.join(root, "cases", "cavity_re100"), "--outdir", mdir,
+                              "--cycles", "2", "--steps", "5", "--field", "p", "--threshold", "0.01"],
+                             capture_output=True, text=True)
+        mm = re.search(r"cells=\[([0-9, ]+)\]", rmc.stdout or "")
+        if rmc.returncode == 0 and mm:
+            cc = [int(x) for x in mm.group(1).split(",")]
+            ok_mc = len(cc) == 3 and cc[0] < cc[1] < cc[2]
+        print(("PASS" if ok_mc else "FAIL"), "amr multi-cycle selective driver cycles=2 (cells grow) %s" % (mm.group(0) if mm else ""))
+        sys.exit(0 if (ok_vol and ran and ok_sel and ok_ml and ok_tf and ok_mc) else 1)
 
 if __name__ == "__main__":
     main()
