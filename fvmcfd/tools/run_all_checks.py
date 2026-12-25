@@ -10,7 +10,7 @@ Usage: python tools/run_all_checks.py [--exe build/fvmcfd.exe]
 """
 import argparse, os, subprocess, sys
 
-SCRIPTS = ["regression.py", "check_rotcyc.py", "check_ami.py", "check_deform.py", "check_transonic.py", "check_amr.py"]
+SCRIPTS = ["regression.py", "check_rotcyc.py", "check_ami.py", "check_deform.py", "check_transonic.py", "check_amr.py", "check_vof.py"]
 
 def main():
     ap = argparse.ArgumentParser()

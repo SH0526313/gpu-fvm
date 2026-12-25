@@ -80,7 +80,7 @@ struct VofControlSettings {
     double pRefValue = 0.0;
     int nAlphaCorr = 2;
     int nAlphaSubCycles = 2;
-    double cAlpha = 0.7;
+    double cAlpha = 0.0;   // interface compression coefficient from alphaControls (0 = off)
 };
 
 struct VofCaseData {

@@ -1,0 +1,20 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    location    "system";
+    object      controlDict;
+}
+
+application fvmcfd;
+startTime 0;
+stopAt endTime;
+endTime 0.3;
+deltaT 1e-4;
+adjustTimeStep yes;
+maxCo 0.4;
+maxAlphaCo 0.4;
+maxDeltaT 0.01;
+writeControl timeStep;
+writeInterval 100000;

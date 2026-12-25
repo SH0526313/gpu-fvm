@@ -4,6 +4,7 @@
 #include "fvmcfd/amr.hpp"
 #include "fvmcfd/foam_io.hpp"
 #include "fvmcfd/solver.hpp"
+#include "fvmcfd/vof_run.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -36,6 +37,8 @@ void print_usage(std::ostream& os)
         "\n"
         "Usage:\n"
         "  fvmcfd run   --case <dir> [--time <t>] [--out <file.json>] [options]\n"
+        "  fvmcfd vof   --case <dir> [--steps N] [--end-time T] [--dt D] [--out <json>]\n"
+        "               [--write-fields <dir>] [--print-every N] [--quiet] [--verbose]\n"
         "  fvmcfd sweep --case <dir> --sweep <sweep.json> --outdir <dir> [options]\n"
         "  fvmcfd devices\n"
         "  fvmcfd --version\n"
@@ -420,6 +423,40 @@ int cli_main(int argc, char** argv, const std::function<int(const FoamCase&, con
 
 int main(int argc, char** argv)
 {
+    if (argc > 1 && std::string(argv[1]) == "vof") {
+        try {
+            std::string caseDir;
+            gpufvm::RunCfg cfg;
+            for (int i = 2; i < argc; ++i) {
+                const std::string a = argv[i];
+                auto next = [&]() -> std::string {
+                    if (i + 1 >= argc) throw std::runtime_error("missing value for " + a);
+                    return argv[++i];
+                };
+                if (a == "--case") caseDir = next();
+                else if (a == "--steps") cfg.steps = std::atoi(next().c_str());
+                else if (a == "--end-time") cfg.endTime = std::atof(next().c_str());
+                else if (a == "--dt") cfg.dt = std::atof(next().c_str());
+                else if (a == "--time") cfg.startTime = next();
+                else if (a == "--out") cfg.outJson = next();
+                else if (a == "--write-fields") cfg.writeFieldsDir = next();
+                else if (a == "--print-every") cfg.printEvery = std::atoi(next().c_str());
+                else if (a == "--quiet") cfg.quiet = true;
+                else if (a == "--verbose") cfg.verbose = true;
+                else if (a == "--help" || a == "-h") {
+                    std::cout << "Usage: fvmcfd vof --case <dir> [--steps N] [--end-time T] [--dt D] [--time 0]\n"
+                                 "                  [--out json] [--write-fields dir] [--print-every N] [--quiet] [--verbose]\n";
+                    return 0;
+                } else throw std::runtime_error("unknown vof option '" + a + "'");
+            }
+            if (caseDir.empty()) throw std::runtime_error("vof: --case <dir> is required");
+            if (cfg.outJson.empty()) cfg.outJson = caseDir + "/vof_result.json";
+            return gpufvm::run_vof_case(caseDir, cfg);
+        } catch (const std::exception& e) {
+            std::cerr << "error: " << e.what() << "\n";
+            return 1;
+        }
+    }
     if (argc > 1 && std::string(argv[1]) == "refine") {
         try {
             std::string caseDir, outCase, timeName = "0";
