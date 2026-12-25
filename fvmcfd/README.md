@@ -363,6 +363,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **AMR 迭代驱动（2026-12-25）**：`amr_drive.py` 加 `--uniform`：cavity 2 cycle 迭代 → 单元 1024→8192→65536 全 PASS（每次 run 5 步→refine→把时间目录改名 0/→再 run）。另写了非 hex 单元的**四面体细分回退** `refineSelectedTet`（面-边→tet，barycentric 式）——对**共形**多面体网格可用，但对上一轮选择性加密后的网格仍会遇上「粗单元被悬挂子面切开 → 邻边不一致（非流形）」导致内部面配对失败（polyhedron 面-边配对不闭合）；要做真正的选择性多 cycle 需先做共面悬挂子面合并（face amalgamation）。
 
+
+**AMR 修正（2026-12-25）**：tet 回退的派发条件改成「只有被标记的单元里有非 hex 才走 tet」——否则多级 box 的 level2 被误判（49920 vs 17152）；改后 check_amr 4 项重新 PASS。
+
 ## 3. 命令行
 
 ```

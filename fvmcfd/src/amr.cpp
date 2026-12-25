@@ -81,14 +81,15 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
             cf2[static_cast<size_t>(m.owner[f])].push_back(f);
             if (f < m.nInternalFaces) cf2[static_cast<size_t>(m.neighbour[f])].push_back(f);
         }
-        bool allHex = true;
-        for (int c = 0; c < m.nCells && allHex; ++c) {
+        bool markedAllHex = true;
+        for (int c = 0; c < m.nCells && markedAllHex; ++c) {
+            if (!mark[static_cast<size_t>(c)]) continue;
             const auto& cfv = cf2[static_cast<size_t>(c)];
-            if (cfv.size() != 6) { allHex = false; break; }
+            if (cfv.size() != 6) { markedAllHex = false; break; }
             for (int f : cfv)
-                if (m.faceStart[f + 1] - m.faceStart[f] != 4) { allHex = false; break; }
+                if (m.faceStart[f + 1] - m.faceStart[f] != 4) { markedAllHex = false; break; }
         }
-        if (!allHex) return refineSelectedTet(m, mark);
+        if (!markedAllHex) return refineSelectedTet(m, mark);
     }
 
     if (nC <= 0) throw std::runtime_error("refine: empty mesh");
