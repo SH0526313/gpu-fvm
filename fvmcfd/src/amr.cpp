@@ -75,25 +75,27 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
         throw std::runtime_error("refine: cyclic/AMI/rotated-face meshes are not supported");
     const int nC = m.nCells;
 
+    // Only hexahedral cells can be split by the 8-corner scheme. A cell that became a
+    // polyhedron because earlier selective refinement added hanging sub-faces is left
+    // unrefined (its neighbours still build hanging faces against it).
+    std::vector<char> markEff(static_cast<size_t>(m.nCells), 0);   // replaced below
+
+    if (nC <= 0) throw std::runtime_error("refine: empty mesh");
+    if (static_cast<int>(mark.size()) != nC) throw std::runtime_error("refine: mark size mismatch");
     {
         std::vector<std::vector<int>> cf2(static_cast<size_t>(m.nCells));
         for (int f = 0; f < m.nFaces; ++f) {
             cf2[static_cast<size_t>(m.owner[f])].push_back(f);
             if (f < m.nInternalFaces) cf2[static_cast<size_t>(m.neighbour[f])].push_back(f);
         }
-        bool markedAllHex = true;
-        for (int c = 0; c < m.nCells && markedAllHex; ++c) {
+        for (int c = 0; c < m.nCells; ++c) {
             if (!mark[static_cast<size_t>(c)]) continue;
             const auto& cfv = cf2[static_cast<size_t>(c)];
-            if (cfv.size() != 6) { markedAllHex = false; break; }
-            for (int f : cfv)
-                if (m.faceStart[f + 1] - m.faceStart[f] != 4) { markedAllHex = false; break; }
+            bool hex = (cfv.size() == 6);
+            if (hex) for (int f : cfv) if (m.faceStart[f + 1] - m.faceStart[f] != 4) { hex = false; break; }
+            markEff[static_cast<size_t>(c)] = hex ? 1 : 0;
         }
-        if (!markedAllHex) return refineSelectedTet(m, mark);
     }
-
-    if (nC <= 0) throw std::runtime_error("refine: empty mesh");
-    if (static_cast<int>(mark.size()) != nC) throw std::runtime_error("refine: mark size mismatch");
 
     std::vector<std::vector<int>> cellFaces(static_cast<size_t>(nC));
     for (int f = 0; f < m.nFaces; ++f) {
@@ -109,7 +111,7 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
 
     std::vector<int> childStart(static_cast<size_t>(nC + 1), 0);
     for (int c = 0; c < nC; ++c) childStart[static_cast<size_t>(c + 1)] =
-        childStart[static_cast<size_t>(c)] + (mark[static_cast<size_t>(c)] ? 8 : 1);
+        childStart[static_cast<size_t>(c)] + (markEff[static_cast<size_t>(c)] ? 8 : 1);
     const int nNew = childStart[static_cast<size_t>(nC)];
 
     std::vector<Vec3> pts = m.points;
@@ -174,7 +176,7 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
 
     for (int c = 0; c < nC; ++c) {
         const auto& cf = cellFaces[static_cast<size_t>(c)];
-        if (!mark[static_cast<size_t>(c)]) {
+        if (!markEff[static_cast<size_t>(c)]) {
             const int me = childStart[static_cast<size_t>(c)];
             parentCell[static_cast<size_t>(me)] = c;
             // unchanged cell: keep parent faces unless the other side is refined
@@ -184,7 +186,7 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
                 if (f < m.nInternalFaces) {
                     const int own = m.owner[f], nei = m.neighbour[f];
                     const int other = (own == c) ? nei : own;
-                    if (mark[static_cast<size_t>(other)]) continue;      // refined side generates the sub-faces
+                    if (markEff[static_cast<size_t>(other)]) continue;      // refined side generates the sub-faces
                     if (c != own) continue;                              // insert once (from the owner)
                     pushFaceRec(std::move(vs), me, childStart[static_cast<size_t>(nei)], -1);
                 } else {
@@ -277,7 +279,7 @@ RefinedMesh refineSelected2x(const PolyMesh& m, const std::vector<char>& mark)
                 if (f < m.nInternalFaces) {
                     const int own = m.owner[f], nei = m.neighbour[f];
                     const int otherCell = (own == c) ? nei : own;
-                    if (mark[static_cast<size_t>(otherCell)]) {
+                    if (markEff[static_cast<size_t>(otherCell)]) {
                         addOriented({v, mid[eA], fcId[fi], mid[eB]}, -1, -1);   // matched with sibling side
                     } else {
                         // hanging interface: the refined child's quad has the unrefined cell as neighbour

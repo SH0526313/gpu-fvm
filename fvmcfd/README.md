@@ -399,6 +399,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **剩余项现状（2026-12-25 第15轮）**：① transonic Mach 差：pSrc 修复后 nozzle_hot max_M=1.804 vs OF-12 1.92（差 6%），gentle 23.633 vs 23.70；已排除 grad(U) cellLimited、constrainPhid、边界 limiter(=1 同 OF)、transonic 项等，剩 ddtCorr 近似/dev2/vanAlbada 权重细节等未定。② energy-eq：两次尝试（守恒 ddt(rho,φ)+div(phi,φ)）都让 nozzle_hot 在某个 dt 变 NaN，已回退。③ AMR：静态 uniform/selective/multi-level/边界场重写/迭代驱动(uniform) 均已成（check_amr 4 项）；选择性多 cycle 受「粗单元悬挂面→非流形 polyhedron」阻塞，需 face amalgamation。其余（acoustic-cfl pSrc 修复、disp-laplace GPU、comp-deform）已 done。
 
+
+**AMR 选择性多 cycle 打通（2026-12-25）**：refineSelected2x 里对「被标记但不是 hex 的单元」（上一轮悬挂面产生的 polyhedron）**跳过加密**（markEff 掩码只留可拆的 hex）；邻居仍按 hanging 规则对它们生成子面。`amr_drive.py --cycles 2 --field p --threshold 0.01` 现在 PASS：cells 1024 → 7254 → 56254（每 cycle run 10 步 + refine）；check_amr 4 项仍 PASS，全套 PASS。代价：悬挂粗单元永远不再被继续加密（除非先做 face amalgamation）。
+
 ## 3. 命令行
 
 ```
