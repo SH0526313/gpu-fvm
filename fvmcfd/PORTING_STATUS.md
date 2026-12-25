@@ -65,3 +65,13 @@ python tools\check_ami.py --exe build\fvmcfd.exe     # AMI 导热 + 通量守恒
 - 诊断开关：`FVMCFD_PMAT_DEBUG`（压力矩阵校验和）、`FVMCFD_AMI_POLY_TEST`（凹多边形自检）、`FVMCFD_AMI_DEBUG` 等。
 - **transonic 未收口**：低马赫 comp_duct 30 步 transonic vs base p maxdiff 9.4e−4（PCG 版）；BiCGStab 版 `conv=1` 但 p 差 4 倍（第 1 步 0.22 vs 0.185），矩阵校验和显示两套组装低马赫一致（sum|U−L|=1.7e−5）→ 剩余疑点在线性求解路径/高马赫算例；M≈1 喷管基准尚未通过（稳态 SIMPLE 发散、网格已修、slip 壁需注意初始 U 非零）。
 - 检查：`tools/run_all_checks.py` 现含 regression(3) + check_rotcyc(2) + check_ami(3) + check_deform(4) + check_transonic(1) = 13 项，全 PASS（最近一次 run_all_checks 输出 11 项 + dlap & ami_rotation 之后共 13 项）。
+
+## 2026-12-25 第三轮目标收尾（AMR / acoustic-CFL / disp-laplace GPU / comp-deform / energy / Mach）
+
+- **AMR**：`fvmcfd refine`（uniform 2x、选择性 `--box`/`--field --threshold` 悬挂界面、多级、boundaryField nonuniform 重写）；`tools/amr_drive.py` run→refine→run（uniform 2 cycle 1024→8192→65536；选择性 2 cycle 1024→7254→56254，跳过非 hex 悬挂粗单元）；`tools/check_amr.py` 4 项。
+- **acoustic CFL**：`launch_ddt_rho_src` 的显式 pSrc 在等温线性 EOS 下本应为 0（用 stale rho 评出非零）→ 置 0 后 nozzle_hot dt=1e−3/5e−4/2e−4 均 finite。
+- **displacementLaplacian**：`freePatches`（Neumann）、`patchTables`（per-patch 位移表）、GPU 点平均（`k_disp_point_accum/set`，atomicAdd）。
+- **comp_ 瞬态 + 变形**：去掉 guard，ALE `volSrc`（对 comp_ 乘 rho）作压力源；新 `cases/cavity_deform_comp`。
+- **可压缩能量方程**：守恒标量 `ddt(rho,φ)+div(phi,φ)`、`rho*alpha` 扩散、T 解后立即 `launch_thermo_rho`（对齐 OF fluid `thermo_.correct()`）→ nozzle_hot T [819.5, 993.8]（OF fluid [794, 997]）、Umax 593.9（596.8）、局部 M(γ=1.111) 1.968（1.97）。
+- **transonic**：ddtCorr 对齐 OF（插值 rhoOld·Uold）；vanAlbada `div(phid,p)`；check_transonic hot 改能量基局部 Mach。
+- 全套 `tools/run_all_checks.py`：regression(3) + rotcyc(2) + ami(3) + deform(7) + transonic(3) + amr(4) 全 PASS。
