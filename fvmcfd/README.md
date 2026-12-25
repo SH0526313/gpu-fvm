@@ -408,6 +408,9 @@ moving patch 点位移按表（线性插值、端点 clamp）；fixed-boundary �
 
 **ddtCorr 对齐 OF（2026-12-25）**：`k_phi_hbya_comp_ddtcorr` 改为 OF `EulerDdtScheme::ddtCorr(rho,U,phi,rhoUf)` 的拼法——插值 `rhoOld*Uold`（cell 乘积）而不是 `rho*interp(Uold)`（新增 rhoOld 入参）。效果：nozzle_hot max_M 1.804→**1.824**（OF 1.92）、gentle 23.634、comp_duct 2e−6，check 全 PASS。
 
+
+**能量方程第三次尝试（2026-12-25）**：守恒标量 + 修正扩散系数为 rho*alpha（先前漏乘 rho）：nozzle_hot dt=1e−3 100 步 finite，但 dt=2e−4 仍 NaN，check_transonic 吐 NaN → 再次回退（恢复 c948088 源码）。
+
 ## 3. 命令行
 
 ```
